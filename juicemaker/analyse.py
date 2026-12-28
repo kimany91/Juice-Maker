@@ -933,5 +933,7 @@ def analyser(racine: Path, nom_archive: str = "") -> dict:
 
 
 def joli_nom(nom: str) -> str:
+    if len(nom) <= 8 and re.search(r"-\w{1,3}$", nom):  # « yt-dlp », « so-vits » : un sigle, pas une phrase
+        return nom
     mots = re.split(r"[-_\s]+", nom.strip())
     return " ".join(m if any(c.isupper() for c in m) else m[:1].upper() + m[1:] for m in mots if m)

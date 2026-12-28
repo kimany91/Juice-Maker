@@ -69,10 +69,11 @@ class TestFenetre(unittest.TestCase):
         cadre = page.frame_locator("iframe")
         cadre.locator("h1").wait_for(timeout=60000)
         self.capture("2-app")
-        page.click("text=Traduire en français")
-        cadre.locator("h1:has-text('Bienvenue')").wait_for(timeout=150000)
+        cadre.locator("h1:has-text('Bienvenue')").wait_for(timeout=150000)  # le français est activé d'office
         self.assertIn("recette", cadre.locator("button").inner_text())
         self.capture("3-traduite")
+        page.click("text=Version originale")
+        cadre.locator("h1:has-text('Welcome')").wait_for(timeout=5000)
         page.click("text=Mes apps")
 
         # Un script devient une vraie app : une zone de dépôt, des boutons, un curseur, et aucune commande.

@@ -350,16 +350,23 @@ async function traduireBlocs(racine) {
   });
 }
 
-/** Traduit les libellés et les explications du formulaire d'une app. */
+/** Traduit ce qui est visible d'abord ; les réglages repliés suivent en coulisse (detail.reste). */
 async function traduireDetail(detail) {
-  const cibles = [[detail, "description"]];
+  const visibles = [[detail, "description"]], replies = [];
   const visiter = (f) => {
-    for (const c of f?.champs || []) cibles.push([c, "aide"], ...(c.fr ? [] : [[c, "libelle"]]));
-    for (const s of f?.sous || []) { cibles.push([s, "aide"], ...(s.fr ? [] : [[s, "titre"]])); visiter(s); }
+    for (const c of f?.champs || []) (c.groupe === "principal" ? visibles : replies).push([c, "aide"], ...(c.fr ? [] : [[c, "libelle"]]));
+    for (const s of f?.sous || []) { visibles.push([s, "aide"], ...(s.fr ? [] : [[s, "titre"]])); visiter(s); }
   };
   detail.entrees.forEach((e) => visiter(e.formulaire));
-  const textes = await enFrancais(cibles.map(([o, k]) => o[k] || ""));
-  cibles.forEach(([o, k], i) => { o[k] = textes[i]; });
+  const traiter = async (cibles) => {
+    const textes = await enFrancais(cibles.map(([o, k]) => o[k] || ""));
+    cibles.forEach(([o, k], i) => { o[k] = textes[i]; });
+  };
+  const debut = traiter(visibles);
+  detail.reste = debut.then(async () => {
+    while (replies.length) await traiter(replies.splice(0, 60));
+  }).catch(() => {});
+  await debut;
 }
 
 const cadreDe = (source) => [...cadres.values()].find((c) => c.el.contentWindow === source);
@@ -413,10 +420,12 @@ function allerAccueil() {
 const ouvrir = action(async (id, idEntree) => {
   const detail = await api(urlApp(id));
   if (detail.francais && detail.etat === "prete") {
-    const traduit = traduireDetail(detail).catch((e) => avis(e.message));
-    if ((await api("traducteur")).installe) await traduit;
-    else traduit.then(() => { // premier usage : on n'attend pas la fin du téléchargement
-      if (ouverte?.id === id && !ouverte.touche && !detail.actives.length && $("cadres").hidden) ouvrir(id, ouverte.entree?.id);
+    // L'app s'ouvre tout de suite ; si la traduction tarde, les textes changent dès qu'elle arrive.
+    let faite = false;
+    const traduction = traduireDetail(detail).then(() => { faite = true; }).catch((e) => avis(e.message));
+    await Promise.race([traduction, new Promise((f) => setTimeout(f, 900))]);
+    if (!faite) traduction.then(() => {
+      if (faite && ouverte?.detail === detail && !ouverte.touche && $("cadres").hidden) dessinerApp();
     });
   }
   ouverte = { id, detail, entree: detail.entrees[0] || null, journal: false };
@@ -1104,7 +1113,7 @@ function verifier(zone) {
 function formulaire(f, valeurs) {
   valeurs.champs ||= {};
   const groupe = (nom) => f.champs.filter((c) => c.groupe === nom).map((c) => champ(c, valeurs.champs));
-  const plus = groupe("plus"), technique = groupe("technique");
+  const nombre = (nom) => f.champs.filter((c) => c.groupe === nom).length;
   const blocs = [];
   if (f.sous.length) {
     const cible = h("div");
@@ -1126,17 +1135,23 @@ function formulaire(f, valeurs) {
     montrer();
   }
   blocs.push(...groupe("principal"));
-  if (plus.length || technique.length) {
-    const filtre = plus.length + technique.length > 14 && h("input", { type: "search", class: "filtre", placeholder: "Chercher un réglage", "aria-label": "Chercher un réglage",
-      oninput: (e) => {
-        const mots = e.target.value.toLowerCase();
-        zone.querySelectorAll(".champ").forEach((c) => { c.hidden = !c.textContent.toLowerCase().includes(mots); });
-        if (mots) zone.querySelectorAll("details").forEach((d) => { d.open = true; });
-      } });
-    const zone = h("details", { class: "options" }, h("summary", {}, "Plus de réglages"), filtre, plus,
-      technique.length > 0 && h("details", { class: "options" }, h("summary", {}, "Réglages techniques"),
-        h("p", { class: "note" }, "Ils sont déjà bien réglés. Change-les seulement si tu sais à quoi ils servent."), technique));
-    blocs.push(zone);
+  if (nombre("plus") + nombre("technique")) {
+    const contenu = h("div");
+    const remplir = async () => {
+      if (contenu.childElementCount) return;
+      contenu.append(h("p", { class: "note" }, "Un instant…"));
+      await Promise.race([ouverte?.detail.reste, new Promise((fin) => setTimeout(fin, 3000))]);
+      const technique = nombre("technique") > 0 && h("details", { class: "options" }, h("summary", {}, "Réglages techniques"),
+        h("p", { class: "note" }, "Ils sont déjà bien réglés. Change-les seulement si tu sais à quoi ils servent."), groupe("technique"));
+      const filtre = nombre("plus") + nombre("technique") > 14 && h("input", { type: "search", class: "filtre", placeholder: "Chercher un réglage", "aria-label": "Chercher un réglage",
+        oninput: (e) => {
+          const mots = e.target.value.toLowerCase();
+          contenu.querySelectorAll(".champ").forEach((c) => { c.hidden = !c.textContent.toLowerCase().includes(mots); });
+          if (technique) technique.open = !!mots;
+        } });
+      contenu.replaceChildren(...[filtre, ...groupe("plus"), technique].filter(Boolean));
+    };
+    blocs.push(h("details", { class: "options", ontoggle: remplir }, h("summary", {}, "Plus de réglages"), contenu));
   }
   return blocs.flat().filter(Boolean);
 }
@@ -1202,7 +1217,7 @@ function champ(c, valeurs) {
   }
   if (["entier", "nombre"].includes(c.genre) && !c.multiple) return champNombre();
   if (c.genre === "zone" || c.multiple) {
-    const exemple = c.exemple || (c.multiple ? "Un par ligne" : "");
+    const exemple = c.style === "lien" ? "Colle ton lien ici (un par ligne)" : c.multiple ? "Un par ligne" : c.exemple;
     return monter(h("textarea", { id, ...decrit, value: valeur ?? defaut, rows: c.multiple ? 2 : 4, placeholder: exemple && !c.multiple ? "Par exemple : " + exemple : exemple,
       oninput: (e) => noter(e.target.value) }));
   }

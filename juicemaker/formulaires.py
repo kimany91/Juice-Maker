@@ -17,9 +17,10 @@ import re
 IGNORES = {"help", "version", "install_completion", "show_completion"}
 MOTS_SORTIE = re.compile(r"(^|_)(out|output|save|dest|destination|export|result|results|outfile|outdir)(_|$)")
 MOTS_DOSSIER = re.compile(r"(dir|folder|directory|root|dossier)s?$|(^|_)(dir|folder)(_|$)")
-MOTS_FICHIER = re.compile(
-    r"(^|_)(file|files|filename|filepath|path|paths|input|inputs|image|images|img|video|videos|audio|source"
-    r"|src|config|cfg|ckpt|checkpoint|weights|csv|json|pdf|infile|fichier|photo|mask|document)(_|$)")
+MOTS_FICHIER = re.compile(  # « input_x » ou « x_image », mais pas « audio_format », « wait_for_video » ni « source_address »
+    r"^input(_|$)|^(?!(recode|remux|wait|keep|convert|extract|write|embed|print|split|no|use|with|is|has|max|min|num|list)_)(\w+_)?"
+    r"(file|files|filename|filepath|path|paths|inputs|image|images|img|video|videos|audio|source"
+    r"|src|config|cfg|ckpt|checkpoint|weights|csv|json|pdf|infile|fichier|photo|mask|document)$")
 MOTS_LONGS = re.compile(r"(^|_)(prompt|text|texte|message|description|question|content|sentence)s?(_|$)")
 MOTS_SECRETS = re.compile(r"(api_?key|token|password|passwd|secret)$")
 
@@ -41,7 +42,6 @@ def champ(brut: dict) -> dict | None:
     type_, action, nargs = brut.get("type") or "", brut.get("action") or "", brut.get("nargs")
     aide = re.sub(r"\s+", " ", str(brut.get("aide") or "")).strip()
     aide = aide.replace("%(default)s", str(defaut)).replace("%%", "%")
-    indice = f"{cle} {str(brut.get('metavar') or '').lower()}"
 
     resultat = dict(
         cle=nom, drapeau=drapeau, drapeaux=options, libelle=libelle(drapeau.lstrip("-") or str(brut.get("metavar") or nom)),
@@ -87,7 +87,7 @@ def champ(brut: dict) -> dict | None:
     elif MOTS_DOSSIER.search(cle):
         genre = "dossier"
     elif type_ in ("Path", "File", "FileType", "filename", "path", "file") or MOTS_FICHIER.search(cle) \
-            or re.search(r"\b(file|path)\b", indice):
+            or re.fullmatch(r"\W*(file|path|filename|file_?path)s?\W*", str(brut.get("metavar") or "").lower()):
         # « --source » désigne souvent un fichier, mais parfois un nom : le champ reste modifiable.
         genre = "fichier"
     else:

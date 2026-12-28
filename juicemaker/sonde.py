@@ -116,7 +116,7 @@ def decrire_optparse(parseur):
         if option.action in ("help", "version") or not option.dest and option.action != "callback":
             continue
         drapeaux = list(option._short_opts) + list(option._long_opts)
-        valeur = option.nargs or option.takes_value()
+        valeur = option.takes_value()
         defaut = parseur.defaults.get(option.dest)
         nature = {"append": "ajout", "count": "compteur", "store_false": "faux"}.get(option.action, "")
         cle = max(drapeaux, key=len).lstrip("-")

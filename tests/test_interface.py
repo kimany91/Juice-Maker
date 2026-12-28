@@ -55,11 +55,12 @@ class TestChamps(unittest.TestCase):
         c = champs(app([
             option("ext", "Image extension. Options: auto | jpg | png, auto means same as input", "auto"),
             option("method", "resize method: 'nearest' or 'bilinear'", "nearest"),
+            option("fmt", 'Video format code, see "FORMAT SELECTION"', ""), option("joined", "the output of the results, separated by a comma", ""),
             option("title", "Title, author or date of the document", ""),
         ])[1])
         self.assertEqual(c["ext"]["etiquettes"], {"auto": "Automatique", "jpg": "JPG", "png": "PNG"})
         self.assertEqual(c["method"]["choix"], ["nearest", "bilinear"])
-        self.assertEqual(c["title"]["genre"], "texte")
+        self.assertEqual([c[n]["genre"] for n in ("title", "fmt", "joined")], ["texte"] * 3)
 
     def test_vrai_faux_ecrit(self):
         entree, habille = app([option("fp16", "", True, type="str2bool"), option("smooth", "", False, type="str2bool")])
@@ -73,6 +74,18 @@ class TestChamps(unittest.TestCase):
             "input": "principal", "device": "technique", "num-workers": "technique", "output": "cache", "invert": "principal", "log-level": "technique"})
         self.assertEqual((c["input"]["libelle"], c["input"]["media"]), ("Ton image", "image"))
         self.assertEqual(c["invert"]["libelle"], "Inverser les couleurs")
+
+    def test_les_noms_trompeurs_ne_sont_pas_des_fichiers(self):
+        c = champs(app([
+            option("USERNAMES", nargs="*"), option("audio-format", "Format (currently supported: best (default), mp3, wav)", "best"),
+            option("audio-quality", "insert a value between 0 (best) and 10 (worst)", "5"), option("source-address"),
+            option("wait-for-video"), option("update-to"), option("json_file"), option("input_file"),
+        ])[1])
+        self.assertEqual({n: x["genre"] for n, x in c.items() if x["genre"] == "fichier"}, {"json_file": "fichier", "input_file": "fichier"})
+        self.assertEqual(list(c)[0], "usernames")
+        self.assertEqual((c["audio-format"]["genre"], c["audio-format"]["libelle"]), ("choix", "Format audio"))
+        self.assertEqual(c["audio-quality"]["bornes"], dict(min=0, max=10, pas=1))
+        self.assertEqual(c["update-to"]["groupe"], "technique")
 
     def test_aucune_commande_dans_les_explications(self):
         for brut in ("Use fast mode (default: %(default)s)", "requires --word_timestamps True", "see https://x.y/z, --fast is better",

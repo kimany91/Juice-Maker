@@ -102,7 +102,7 @@ TECHNIQUE = re.compile(
     r"tile|tiles|pad|cache|log|logs|logging|loglevel|verbose|verbosity|debug|quiet|silent|dry|config|cfg|port|host|listen|server|proxy|"
     r"timeout|retry|retries|checkpoint|ckpt|weights|token|tokens|key|agent|cookies?|rank|backend|profile|trace|progress|beam|patience|logprob|"
     r"suppress|penalty|extras?|sessions?|memory|vram|offload|compile|seed_everything|env|encoding|punctuations?|plugin|plugins|internal|"
-    r"experimental|legacy|ignore|best_of|fallback|compression_ratio_threshold|upsampler|socket|rate_limit|fragment|fragments|buffer|netrc|exec|"
+    r"experimental|legacy|ignore|update|upgrade|sleep|interval|ipv4|ipv6|http|hls|dash|xff|metafiles|extractors?|postprocessors?|args|compat|alias|traffic|insecure|simulate|xattrs|api|mso|twofactor|cmd|newline|console|mtime|workaround|multistreams|regex|address|best_of|fallback|compression_ratio_threshold|upsampler|socket|rate_limit|fragment|fragments|buffer|netrc|exec|"
     r"certificate|headers?|impersonate|abort|archive|local|tor|dump|manifest|ffmpeg|template)(_|$)|(model|ckpt|config)_(dir|path|file)|^no_")
 SORTIE = re.compile(r"(^|_)(out|output|outputs|save|dest|destination|export|result|results|outfile|outdir)(_|$)")
 ACTION_TECHNIQUE = re.compile(r"server|https?\b|byte stream|stdin|migrat|debug|completion|config|cache|telemetry|benchmark|daemon|shell|login|token", re.I)
@@ -151,14 +151,17 @@ def nettoyer_aide(aide: str) -> str:
 
 # --------------------------------------------------------------------------- choix et curseurs
 
+MOTS_VIDES = set("s e g the a an of to see if is are be it this that and with for in on by etc separated use".split())
+FAVORIS = {"extract_audio", "audio_only", "prompt", "language", "quality", "scale", "outscale", "style", "voice", "size"}
+
 
 def choix_dans_aide(c: dict) -> list[str]:
     """« Options: auto | jpg | png », « {a,b,c} », « 'x' or 'y' » : une liste cachée dans l'explication."""
-    aide = f"{c.get('aide') or ''}"
+    aide = re.sub(r"\s*\((default|best|worst|recommended)[^)]*\)", "", c.get("aide") or "", flags=re.I)
     element = r"[\"'`]?([\w][\w.+-]*)[\"'`]?"
     motifs = (
-        r"(?:options?|choices|choose (?:from|between)|one of|possible values|values|names?|formats?|available(?: \w+)?|supported(?: \w+)?|either)"
-        rf"\s*(?:are|is|:|=)*\s*[\[({{]?((?:{element}\s*(?:\||,|/|\bor\b)\s*(?:or\s+)?)+{element})",
+        r"(?:(?:options?|values?|names?|formats?|types?|modes?|supported|available(?: \w+)?|supports)\s*(?:are|is|:|=|\()+|(?:choices|choose (?:from|between)|one of|either)\s*:?)"
+        rf"\s*[\[({{]?((?:{element}\s*(?:\||,|/|\bor\b)\s*(?:or\s+)?)+{element})",
         rf"((?:{element}\s*\|\s*)+{element})", r"\{([\w.+-]+(?:\s*,\s*[\w.+-]+)+)\}",
         r"((?:[\"'`][\w.+-]+[\"'`]\s*(?:\([^)]*\))?\s*(?:,|/|\bor\b)\s*(?:or\s+)?)+[\"'`][\w.+-]+[\"'`])",
     )
@@ -170,7 +173,7 @@ def choix_dans_aide(c: dict) -> list[str]:
         valeurs = [v.strip("\"'`.") for v in re.split(r"\s*(?:\||,|/|\bor\b)\s*", re.sub(r"\([^)]*\)", "", m[1]))]
         valeurs = list(dict.fromkeys(v for v in valeurs if v))
         if 2 <= len(valeurs) <= 40 and (not defaut or defaut in valeurs) and all(re.fullmatch(r"[\w.+-]{1,40}", v) for v in valeurs) \
-                and not all(re.fullmatch(r"[\d.]+", v) for v in valeurs):
+                and not all(re.fullmatch(r"[\d.]+", v) for v in valeurs) and not MOTS_VIDES & {v.lower() for v in valeurs}:
             return valeurs
     return []
 
@@ -200,6 +203,7 @@ def bornes(c: dict, cle: str) -> dict | None:
         return plage(c["mini"], c["maxi"])
     if re.search(r"\b0\b[^.]{0,60}\b1\b (for|is|means|=)|\b0(\.0)?\s*(-|–|to|and|,)\s*1(\.0)?\b(?!\d)", aide) and not entier:
         return plage(0, 1)
+    aide = re.sub(r"\s*\((best|worst|default|slow|fast)\w*\)", "", aide, flags=re.I)
     m = re.search(r"(?:between|from|range|in|[(\[])\s*:?\s*[(\[]?(-?\d+(?:\.\d+)?)\s*(?:-|–|to|and|\.\.|,|~)\s*(-?\d+(?:\.\d+)?)\b(?!\s*,)", aide, re.I)
     if m and float(m[1]) < float(m[2]) and (trouve := plage(float(m[1]), float(m[2]))):
         return trouve
@@ -250,6 +254,9 @@ def habiller_champ(c: dict, contexte: str) -> None:
         c["genre"] = "fichier"
     if c["genre"] in ("texte", "zone") and re.search(r"(^|_)(urls?|links?)(_|$)", cle):
         c["genre"], c["style"] = "texte", "lien"
+
+    if c["genre"] == "texte" and not c["multiple"] and _nombre(c["defaut"]) is not None and bornes(dict(c, genre="entier"), cle):
+        c["genre"] = "nombre" if "." in str(c["defaut"]) else "entier"
 
     # Une liste de choix, déclarée ou devinée.
     if c["genre"] == "choix" and len(c["choix"]) > 3 and all(re.fullmatch(r"-?\d+", v) for v in c["choix"]):
@@ -306,11 +313,13 @@ def habiller_champ(c: dict, contexte: str) -> None:
     else:
         c.update(libelle=humaniser(c["libelle"]), fr=False)
 
-    technique = bool(TECHNIQUE.search(cle)) and not c.get("vedette") or c["genre"] == "secret" and not c["requis"]
-    if _sortie_auto(c, cle):
+    technique = bool(TECHNIQUE.search(cle) or re.search(r"\b(terminal|ansi|emit color|stdout|stderr|debugging)\b", brut, re.I)) or c["genre"] == "secret" and not c["requis"]
+    destination = c["drapeau"] and c["genre"] in ("fichier", "dossier") and re.search(
+        r"\b(where|should be|to|will be) (\w+ ){0,4}(saved?|stored?|written|downloaded)\b", brut, re.I)
+    if _sortie_auto(c, cle) or destination:
         c["groupe"] = "cache"
         c["requis"] = False
-    elif c["requis"]:
+    elif c["requis"] or not c["drapeau"]:
         c["groupe"] = "principal"
     elif technique:
         c["groupe"] = "technique"
@@ -328,6 +337,8 @@ def habiller_champ(c: dict, contexte: str) -> None:
 def _interet(c: dict) -> float:
     note = {"fichier": 7, "zone": 4, "choix": 3, "texte": 1, "bascule": 1, "dossier": 1}.get(c["genre"], 1)
     note -= 8 * bool(re.search(r"suffix|prefix|initial_prompt", _cle(c)))
+    note -= 5 * (c["genre"] == "fichier" and not c.get("vedette"))  # un second fichier, facultatif
+    note += 2 * (_cle(c) in FAVORIS)
     note += 6 * bool(c.get("vedette")) + 3 * bool(c.get("fr")) + 1.5 * bool(c.get("bornes")) + bool(c.get("aide")) + 2 * (c.get("style") in ("couleur", "lien"))
     return note
 
@@ -344,8 +355,12 @@ def habiller_formulaire(f: dict, contexte: str) -> dict:
         choisis = [c for c in sorted(libres, key=_interet, reverse=True) if _interet(c) >= 4][:max(3, places)]
     for c in choisis:
         c["groupe"] = "principal"
+    if len(libres) > 25:  # des dizaines d'options : seules celles qu'on sait nommer restent à portée de main
+        for c in libres:
+            if c["groupe"] == "plus" and not (c["fr"] or c.get("vedette") or c["genre"] == "choix"):
+                c["groupe"] = "technique"
     ordre = {"fichier": 0, "zone": 1, "texte": 2, "dossier": 2, "choix": 3, "entier": 4, "nombre": 4, "bascule": 6}
-    f["champs"].sort(key=lambda c: (c["groupe"] != "principal", not c["requis"], ordre.get(c["genre"], 5)) if c["groupe"] == "principal" else (True, False, 0))
+    f["champs"].sort(key=lambda c: (c["groupe"] != "principal", not c["requis"], bool(c["drapeau"]), ordre.get(c["genre"], 5)) if c["groupe"] == "principal" else (True, False, 0))
     for s in f["sous"]:
         habiller_formulaire(s, contexte)
         aide = nettoyer_aide(s["aide"])
