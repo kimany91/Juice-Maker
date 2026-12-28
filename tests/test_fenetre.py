@@ -32,14 +32,14 @@ class TestFenetre(unittest.TestCase):
         limite = time.time() + 60
         while True:
             try:
-                self.navigateur = self.pilote.chromium.connect_over_cdp("http://127.0.0.1:9333")
+                navigateur = self.pilote.chromium.connect_over_cdp("http://127.0.0.1:9333")
+                self.page = next(p for c in navigateur.contexts for p in c.pages if "127.0.0.1" in p.url)
                 break
             except Exception:
                 if time.time() > limite:
                     self.capture("0-echec")
                     raise
                 time.sleep(1)
-        self.page = self.navigateur.contexts[0].pages[0]
 
     def capture(self, nom):
         from PIL import ImageGrab
