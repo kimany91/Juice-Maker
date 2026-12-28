@@ -269,6 +269,7 @@ function fiche(f) {
   return h("article", { class: `fiche jus-${couleurDepot(f.depot)}` }, vue,
     h("div", { class: "texte" }, h("h3", {}, f.nom),
       h("div", { class: "infos", title: f.maj ? `Dernière modification : ${f.maj.split("-").reverse().join("/")}` : "" }, `${f.auteur} · ${nombre(f.etoiles)} étoiles${f.langage ? " · " + f.langage : ""}${f.maj ? " · " + f.maj.slice(0, 4) : ""}`),
+      f.compte && h("div", { class: "exige" }, "Demande un compte et une clé"),
       h("p", { title: f.description }, (preferences.francais && f.francais) || f.description),
       h("div", { class: "bas" }, bouton, h("button", { class: "lien", onclick: () => pageDepot(f) }, "Voir la page"))));
 }
@@ -295,6 +296,13 @@ const actionDepot = action(async (f) => {
   const connue = envois.get(f.depot)?.id || f.app;
   if (connue) { $("dialogue").close(); return ouvrir(connue); }
   if (envois.has(f.depot)) return;
+  if (f.compte && !f.accepte) {
+    const d = dialogue("", `${f.nom} demande un compte`,
+      h("p", {}, `D'après sa page, ce programme a besoin d'un compte et d'une clé personnelle (${f.compte}), parfois payants. Sans eux, il ne marchera pas.`),
+      h("div", { class: "actions" }, h("button", { class: "bouton jus", onclick: () => d.close() }, "En choisir un autre"),
+        h("button", { class: "bouton", onclick: () => { d.close(); f.accepte = true; actionDepot(f); } }, "Installer quand même")));
+    return;
+  }
   envois.set(f.depot, { etat: "installation", progression: 0 });
   document.querySelectorAll(`[data-depot="${CSS.escape(f.depot)}"]`).forEach((b) => etatBouton(b, envois.get(f.depot)));
   try {

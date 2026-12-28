@@ -296,7 +296,7 @@ def _fiche(d: dict) -> dict:
     return dict(
         depot=d["full_name"], nom=d["name"], auteur=d["owner"]["login"], avatar=d["owner"].get("avatar_url", ""),
         description=d.get("description") or "", etoiles=d["stargazers_count"], langage=langue,
-        maj=(d.get("pushed_at") or "")[:10], taille=d.get("size", 0), apercu="",
+        maj=(d.get("pushed_at") or "")[:10], taille=d.get("size", 0), apercu="", compte="",
         installation="auto" if langue in AUTOMATIQUES else "version")
 
 
@@ -311,7 +311,8 @@ def _lire_page(fiche: dict) -> float:
         from .analyse import description_du_readme
 
         fiche["description"] = description_du_readme(texte)
-    bonus = 6 if image else 0
+    fiche["compte"] = lecture.compte_exige(texte)
+    bonus = (6 if image else 0) - (45 if fiche["compte"] else 0)  # rien à configurer : les autres d'abord
     commandes = [mots for _, mots in lecture.commandes(texte)]
     lance = any(re.fullmatch(r"python[\d.]*|streamlit|npm|pnpm|yarn|node|npx|uvx?|bun", m[0]) and len(m) > 1
                 and not (m[1:2] == ["install"]) and m[1:3] != ["-m", "venv"] for m in commandes)

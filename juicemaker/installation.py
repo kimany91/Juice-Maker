@@ -665,6 +665,8 @@ def decrire(projet: Path, nom: str, depot: str) -> dict:
     page = lecture.page_github(projet)
     analyse.update(lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
                    apercu=lecture.apercu(page, projet), intro=re.sub(r"<[^>]+>|\]\([^)]*\)|[#*`!\[]", " ", page)[:2500], depot=depot or lecture.depot(page, analyse["nom"]))
+    if compte := lecture.compte_exige(page):
+        analyse["avertissements"].append(f"D'après sa page GitHub, ce projet a besoin d'un compte et d'une clé personnelle ({compte}). Sans eux, il ne marchera pas.")
     return analyse
 
 

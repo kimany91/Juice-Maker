@@ -370,6 +370,34 @@ def apercu_distant(texte: str, depot_: str) -> str:
     return apercu(absolu, Path("/inexistant"))
 
 
+# Services en ligne où il faut s'inscrire. OpenAI et ses semblables n'y sont pas : l'IA locale les remplace.
+SERVICES = ("SerpAPI", "Apify", "RapidAPI", "ScraperAPI", "ScrapingBee", "Bright Data", "Zyte", "Shodan", "Hunter.io", "VirusTotal",
+            "ElevenLabs", "Replicate", "fal.ai", "AssemblyAI", "Deepgram", "Stability AI", "Runway", "Twilio", "SendGrid", "Pinecone",
+            "Tavily", "Firecrawl", "Alpha Vantage", "Binance", "Alpaca", "OpenWeatherMap", "TMDB", "Genius", "Last.fm")
+CLE = re.compile(r"\b(?:(?:\w*api|access|secret)[ _-]?(?:keys?|tokens?)|tokens?|credentials)\b", re.I)
+FACULTATIF = re.compile(r"\b(?:optional(?:ly)?|facultati\w+|not (?:required|needed|necessary)|no (?:api )?keys?|without|free of|if you (?:want|wish|prefer)|"
+                        r"n(?:o|'t|ot) (?:need|require)|alternatively|or use|instead of)\b", re.I)
+EXIGE = re.compile(r"\b(?:you(?:'ll| will| must)? (?:need|have) (?:to (?:have|get|create|obtain) )?(?:an?|your(?: own)?)\b[^.\n]{0,40}\b(?:api key|api token|access token)"
+                   r"|(?:api key|api token)s?\b[^.\n]{0,30}\b(?:is|are) required|requires? (?:an?|your(?: own)?)\b[^.\n]{0,30}\b(?:api key|api token))", re.I)
+IA = re.compile(r"\b(?:openai|anthropic|claude|gemini|gpt|llm|groq|mistral|deepseek|openrouter|ollama)\b", re.I)
+
+
+def compte_exige(page: str) -> str:
+    """Le ou les services en ligne sans lesquels le projet ne sert à rien (« SerpAPI et Apify »), sinon ""."""
+    lignes = [l for l in page.splitlines() if CLE.search(l)]
+    fermes = [l for l in lignes if not FACULTATIF.search(l)]
+    trouves = []
+    for service in SERVICES:
+        motif = re.compile(rf"(?<!\w){re.escape(service)}(?!\w)", re.I)
+        # Cité dans la présentation et avec sa clé : le projet repose dessus.
+        if motif.search(page[:2500]) and any(motif.search(l) for l in fermes) and service.lower() not in map(str.lower, trouves):
+            trouves.append(service)
+    if trouves:
+        return " et ".join([", ".join(trouves[:-1]), trouves[-1]] if len(trouves) > 1 else trouves)
+    # Au-delà du début, c'est une option parmi d'autres.
+    return "un service en ligne" if any(EXIGE.search(l) and not IA.search(l) and l in page[:6000] for l in fermes) else ""
+
+
 def fiche_github(depot_: str) -> tuple[str, str]:
     """La phrase « About » de la page GitHub, et la date de la dernière modification (2025-10-28)."""
     from .outils import ErreurJuice, telecharger

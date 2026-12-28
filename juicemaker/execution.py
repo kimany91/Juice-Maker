@@ -58,7 +58,7 @@ PANNES = [
     (r"CUDA out of memory|OutOfMemoryError", "La carte graphique n'a pas assez de mémoire. Essaie avec une taille ou une qualité plus petite.", ""),
     (r"Torch not compiled with CUDA|No CUDA GPUs|CUDA is not available|Found no NVIDIA driver", "Ce projet demande une carte graphique NVIDIA. Cherche une option « device » et mets-la sur « cpu », ce sera plus lent.", ""),
     (r"(?:Address already in use|EADDRINUSE|10048|Cannot find empty port)", "Le port réseau de l'app est déjà pris par un autre programme. Ferme-le et relance.", ""),
-    (r"(?i)(?:invalid|missing|incorrect|no|provide|set)[^\n]{0,40}(?:api[_ -]?key|\b(?:access |auth |hf_)?token\b)|api_key client option must be set|401 Unauthorized", "Ce projet passe par un service en ligne qui exige un compte personnel. Juice Maker ne peut pas s'y connecter à ta place.", ""),
+    (r"(?i)(?:invalid|missing|incorrect|no|provide|set)[^\n]{0,40}(?:api[_ -]?key|\b(?:access |auth |hf_)?token\b)|api_key client option must be set|401 Unauthorized|UnauthorizedError|authentication token is not valid", "Ce projet passe par un service en ligne qui exige un compte personnel. Juice Maker ne peut pas s'y connecter à ta place.", ""),
     (r"(?i)ffprobe[^\n]*(?:not found|introuvable|WinError 2)|No such file or directory: 'ffprobe'", "Ce projet a besoin de ffprobe, qui n'est pas installé sur cet ordinateur.", ""),
     (r"No such file or directory: '([^']+)'|FileNotFoundError: ([^\n]+)", "Un fichier est introuvable : {0}. Le projet attend peut-être un fichier à télécharger à part (voir le mode d'emploi).", ""),
     (r"KeyError: '([A-Z][A-Z0-9_]{3,})'", "Ce projet attend un réglage que lui seul connaît : {0}. Son mode d'emploi explique à quoi il sert.", ""),

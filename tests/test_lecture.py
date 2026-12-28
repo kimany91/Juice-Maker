@@ -79,6 +79,15 @@ class TestAnalyse(Base):
         e._lire()
         self.assertEqual((vus, e.etat, e.panne, e.fichiers), (["demarrage"] * 2, "erreur", dict(message="cause"), ["a"]))
 
+    def test_compte_exige(self):
+        from juicemaker.lecture import compte_exige
+        self.assertEqual(compte_exige("# X\nCollects data with SerpAPI and Apify.\n- SerpAPI key (required)\n- Apify API token (optional)\n"), "SerpAPI")
+        self.assertEqual(compte_exige("# X\nCollects data with SerpAPI and Apify.\nGet an API key from SerpAPI and Apify.\n"), "SerpAPI et Apify")
+        self.assertEqual(compte_exige("# Météo\nYou need an API key to use this app.\n"), "un service en ligne")
+        for libre in ("# X\nWorks with Apify.\n", "# X\nNo API key is required.\n", "# Chat\nYou need an OpenAI API key.\n",
+                      "# X\nYou don't need an API key.\n", "# X\n" + "texte\n" * 2000 + "This site requires an access token. You need an API key.\n"):
+            self.assertEqual(compte_exige(libre), "", libre[:60])
+
     def test_code_cache(self):
         from juicemaker.installation import code_cache
         cache = "_=lambda x:__import__('zlib').decompress(__import__('base64').b64decode(x[::-1]));\nexec((_)(b'" + "aB3/" * 300 + "'))\n"
