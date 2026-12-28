@@ -86,6 +86,95 @@ def activer_traduction_des_pages():
     EdgeChrome.on_webview_ready = pret
 
 
+class PageInterne:
+    """Une page d'internet affichée dans la fenêtre, sous la barre de Juice Maker.
+
+    Google, Instagram et les autres refusent d'être mis dans un cadre : il leur faut leur propre vue. Elle est
+    séparée de l'interface et n'a aucun moyen de lui parler.
+    """
+
+    def __init__(self, fenetre):
+        self.fenetre, self.vue, self.adresse = fenetre, None, ""
+
+    def _dans_la_fenetre(self, faire):
+        from System import Func, Type
+        from webview.platforms.winforms import BrowserView
+
+        forme = BrowserView.instances[self.fenetre.uid]
+        erreurs = []
+
+        def proteger():
+            try:
+                faire(forme)
+            except Exception as erreur:  # noqa: BLE001 - une exception ici fermerait la fenêtre
+                traceback.print_exc()
+                erreurs.append(erreur)
+
+        forme.Invoke(Func[Type](proteger))
+        if erreurs:
+            raise outils.ErreurJuice("Cette page ne peut pas s'afficher ici.")
+
+    def ouvrir(self, adresse: str, haut: int) -> None:
+        from Microsoft.Web.WebView2.WinForms import WebView2
+        from System.Windows.Forms import AnchorStyles
+
+        def pret(vue, evenement):
+            if not evenement.IsSuccess:
+                return print("Vue interne :", evenement.InitializationException)
+            reglages = vue.CoreWebView2.Settings
+            reglages.AreDevToolsEnabled = reglages.IsWebMessageEnabled = reglages.AreHostObjectsAllowed = False
+            vue.CoreWebView2.NewWindowRequested += nouvelle_fenetre
+            vue.CoreWebView2.Navigate(self.adresse)
+
+        def nouvelle_fenetre(vue, evenement):
+            evenement.Handled = True
+            if str(evenement.Uri).startswith(("https://", "http://")):
+                vue.Navigate(str(evenement.Uri))
+
+        def navigation(vue, evenement):
+            # « instagram:// », « intent:// »… lanceraient un autre logiciel.
+            if not str(evenement.Uri).startswith(("https://", "http://", "about:", "data:", "blob:")):
+                evenement.Cancel = True
+
+        def suivre(vue, evenement):
+            self.adresse = str(vue.Source)
+
+        def faire(forme):
+            self.adresse = adresse
+            neuve = self.vue is None
+            if neuve:
+                self.vue = WebView2()
+                self.vue.CreationProperties = forme.browser.webview.CreationProperties
+                self.vue.CoreWebView2InitializationCompleted += pret
+                self.vue.NavigationStarting += navigation
+                self.vue.SourceChanged += suivre
+                forme.Controls.Add(self.vue)
+            taille = forme.ClientSize
+            self.vue.SetBounds(0, haut, taille.Width, taille.Height - haut)
+            self.vue.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+            self.vue.Visible = True
+            self.vue.BringToFront()
+            if neuve:
+                self.vue.EnsureCoreWebView2Async(None)
+            elif self.vue.CoreWebView2:
+                self.vue.CoreWebView2.Navigate(adresse)
+
+        self._dans_la_fenetre(faire)
+
+    def reculer(self) -> None:
+        self._dans_la_fenetre(lambda _: self.vue.GoBack() if self.vue and self.vue.CanGoBack else None)
+
+    def fermer(self) -> None:
+        def faire(forme):
+            if self.vue:
+                self.vue.Visible = False
+                if self.vue.CoreWebView2:
+                    self.vue.CoreWebView2.Navigate("about:blank")  # plus de son ni de vidéo derrière
+                forme.browser.webview.Focus()
+
+        self._dans_la_fenetre(faire)
+
+
 def place_fenetre() -> dict:
     """Fenêtre centrée de 1240 x 820, ou moins sur un petit écran (hors barre des tâches, zoom de Windows compris)."""
     largeur, hauteur, place = 1240, 820, {}
@@ -125,6 +214,8 @@ def fenetre_native(atelier: serveur.Atelier, adresse: str) -> bool:
         return [choix] if isinstance(choix, str) else [str(c) for c in choix or []]
 
     atelier.choisir = choisir
+    if WINDOWS:
+        atelier.page = PageInterne(fenetre)
     atelier.quitter = fenetre.destroy
     try:
         if WINDOWS:
@@ -133,7 +224,7 @@ def fenetre_native(atelier: serveur.Atelier, adresse: str) -> bool:
                       storage_path=str(outils.DONNEES / "fenetre"))
     except Exception:  # noqa: BLE001 - WebView2 absent : on se rabat sur le navigateur
         traceback.print_exc()
-        atelier.choisir = None
+        atelier.choisir = atelier.page = None
         return False
     return True
 

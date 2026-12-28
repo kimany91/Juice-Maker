@@ -153,6 +153,32 @@ class TestComplet(unittest.TestCase):
         self.assertIn("PostgreSQL et Milvus", detail["erreur"])
         self.assertFalse((self.dossier / "apps/avec-serveur/env").exists())
 
+    def test_whereme_fournie_avec_juice_maker(self):
+        self.assertEqual((self.app("whereme")["nom"], self.app("whereme")["cadre"]), ("WhereMe", "JuiceMaker"))
+        self.assertEqual([e["genre"] for e in self.app("whereme")["entrees"]], ["web"])
+        adresse = self.lancer("whereme", jusqua=("pret",))["url"].rstrip("/")
+
+        def demander(chemin, corps, **entetes):
+            requete = urllib.request.Request(adresse + chemin, data=corps, headers=entetes)
+            try:
+                return json.loads(OUVREUR.open(requete, timeout=60).read())
+            except urllib.error.HTTPError as erreur:
+                return erreur.code
+        self.assertIn("Mes photos", OUVREUR.open(adresse).read().decode())
+        self.assertEqual(demander("/api/pseudos", b'{"pseudos":"nasa"}'), 400)  # un autre site n'a pas le droit
+        self.assertEqual(demander("/api/pseudos", b"{}", Host="mechant.example"), 403)
+        self.assertEqual(demander("/api/photo", b"pas une photo", **{"X-WhereMe": "1"}), 400)
+        self.assertEqual(demander("/api/pseudos", b'{"pseudos":"@nasa, a/../b","nombre":5,"variantes":["nasa_"]}', **{"X-WhereMe": "1"}), {"pseudos": ["nasa"]})
+        limite = time.time() + 80
+        while (bilan := demander("/api/bilan", None))["etat"] == "en cours" and time.time() < limite:
+            time.sleep(1)
+        self.assertEqual((bilan["etat"], bilan["fait"]), ("fini", bilan["total"]), bilan["erreur"])
+        reseaux = {g["nom"]: g for g in bilan["pseudos"][0]["grands"]}
+        self.assertLessEqual({"Instagram", "TikTok", "Snapchat", "Facebook", "X (Twitter)"}, set(reseaux))
+        self.assertNotEqual(reseaux["Facebook"]["etat"], "rien")
+        self.assertTrue(any(g["etat"] == "trouve" for g in reseaux.values()), reseaux)
+        self.api("apps/whereme/arreter", {})
+
     def test_page_statique(self):
         self.assertIn(b"coucou", OUVREUR.open(self.lancer("page", jusqua=("pret",))["url"]).read())
 

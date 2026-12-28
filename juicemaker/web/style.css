@@ -329,3 +329,7 @@ dialog.lecture { width: min(860px, 94vw); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Une page d'internet affichée dans la fenêtre : la vue native recouvre tout ce qui est sous cette barre. */
+.barre-page { position: fixed; inset: 0 0 auto; z-index: 40; }
+.barre-page .hote { color: var(--discret); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

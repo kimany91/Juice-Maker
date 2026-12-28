@@ -1,6 +1,7 @@
 """Analyse, formulaires et lecture de la page GitHub : rapide, sans réseau."""
 
 import ast
+import importlib.util
 import os
 import sys
 import tempfile
@@ -130,6 +131,83 @@ class TestAnalyse(Base):
         self.assertIn("Linux", panne(simple, "ModuleNotFoundError: No module named 'fcntl'")["message"])
         self.assertIn("PostgreSQL et Milvus", panne(serveur, erreur)["message"])
         self.assertEqual(panne(serveur, "ModuleNotFoundError: No module named 'six'")["reparation"], "paquet")
+
+    def test_apps_fournies(self):
+        import types
+        from unittest import mock
+        from juicemaker import installation, outils, serveur
+        def ouvrir(preferences={}):
+            faux = types.SimpleNamespace(apps={}, preferences=dict(preferences), installees=[])
+            faux.installer = lambda app: faux.installees.append(app.id)
+            return faux
+        apps = Path(tempfile.mkdtemp())
+        with mock.patch.object(installation, "APPS", apps), mock.patch.object(serveur, "APPS", apps):
+            premier = ouvrir()
+            serveur.Atelier.preparer_integrees(premier)
+            self.assertEqual(premier.installees, ["whereme"])
+            app = premier.apps["whereme"]
+            app.infos["etat"], premier.installees = "prete", []
+            (app.projet / "page.html").write_text("vieille version")
+            serveur.Atelier.preparer_integrees(premier)
+            self.assertEqual(premier.installees, [])  # la page change, pas les dépendances
+            self.assertIn("WhereMe", (app.projet / "page.html").read_text("utf-8"))
+            (app.projet / "requirements.txt").write_text("maigret==0.1")
+            serveur.Atelier.preparer_integrees(premier)
+            self.assertEqual(premier.installees, ["whereme"])
+            supprimee = ouvrir({"retirees": ["whereme"]})
+            serveur.Atelier.preparer_integrees(supprimee)
+            self.assertEqual(supprimee.apps, {})
+            a_moi = ouvrir()
+            a_moi.apps["whereme"] = types.SimpleNamespace(infos={"etat": "prete"})
+            serveur.Atelier.preparer_integrees(a_moi)
+            self.assertEqual(a_moi.installees, [])
+
+    def test_variantes_de_pseudo(self):
+        sys.path.insert(0, str(Path(__file__).parent.parent / "juicemaker/integrees/whereme"))
+        from variantes import morceaux, variantes
+        self.assertEqual(morceaux("LeoGamer.fr"), ["leo", "gamer", "fr"])
+        v = variantes("jnx_90")
+        self.assertEqual(v[:3], ["jnx.90", "jnx90", "jnx-90"])
+        self.assertLessEqual({"jn_90", "jnx_1990", "jnx1990", "jnx", "jnx90_", "90jnx"}, set(v))
+        self.assertIn("kimany", variantes("k1many"))
+        self.assertIn("leo.gamer", variantes("LeoGamer"))
+        self.assertIn("max_07", variantes("max_2007"))
+        for pseudo in ("jnx_90", "a", "12345", "__", "k1many", "éloïse", "x.y.z", "a_b"):
+            liste = variantes(pseudo)
+            self.assertEqual(len(liste), len(set(liste)))
+            self.assertNotIn(pseudo, liste)
+            self.assertTrue(all(3 <= len(x) <= 30 and x[0] != "." and x[-1] != "." for x in liste), liste)
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "demande Pillow")
+    def test_meme_photo(self):
+        import io
+        import random
+        from PIL import Image, ImageDraw
+        sys.path.insert(0, str(Path(__file__).parent.parent / "juicemaker/integrees/whereme"))
+        import photos
+
+        def scene(graine):
+            hasard, image = random.Random(graine), Image.new("RGB", (640, 800), "white")
+            dessin = ImageDraw.Draw(image)
+            for _ in range(60):
+                x, y, r = hasard.randrange(640), hasard.randrange(800), hasard.randrange(30, 150)
+                dessin.ellipse((x - r, y - r, x + r, y + r), fill=tuple(hasard.randrange(256) for _ in range(3)))
+            return image
+
+        def jpeg(image, qualite=90):
+            sortie = io.BytesIO()
+            image.save(sortie, "JPEG", quality=qualite)
+            return sortie.getvalue()
+        miennes = photos.decoupes(jpeg(scene(1)))
+        profil = lambda image: photos.empreinte(photos.ouvrir(jpeg(image, 60)))
+        self.assertTrue(photos.meme_photo(profil(scene(1).crop((0, 80, 640, 720)).resize((150, 150))), miennes))
+        self.assertTrue(photos.meme_photo(profil(scene(1).crop((100, 200, 540, 640)).resize((96, 96))), miennes))
+        for autre in range(2, 12):
+            self.assertFalse(photos.meme_photo(profil(scene(autre).crop((0, 80, 640, 720)).resize((150, 150))), miennes))
+        self.assertEqual(photos.decoupes(jpeg(Image.new("RGB", (300, 300), "gray"))), [])
+        self.assertFalse(photos.meme_photo(None, miennes))
+        for interdit in ("http://example.com/a.jpg", "https://127.0.0.1/a.jpg", "https://192.168.1.1/a.jpg", "https://localhost/", "file:///etc/passwd"):
+            self.assertFalse(photos.publique(interdit), interdit)
 
     def test_code_cache(self):
         from juicemaker.installation import code_cache

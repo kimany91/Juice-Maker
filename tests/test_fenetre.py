@@ -101,6 +101,31 @@ class TestFenetre(unittest.TestCase):
         page.click("text=Chercher une autre app")
         self.assertRegex(page.input_value("#requete"), "(?i)profil")
 
+        # WhereMe est là d'office ; elle s'ouvre dans la fenêtre et cherche.
+        page.click("text=Mes apps")
+        page.wait_for_function("() => [...document.querySelectorAll('.cube')].some(c => /WhereMe/.test(c.textContent) && /JuiceMaker/.test(c.textContent))",
+                               timeout=180000)
+        page.click(".cube:has-text('WhereMe')")
+        cadre = page.frame_locator("#cadres iframe:not([hidden])")
+        cadre.locator("#saisie").fill("nasa", timeout=60000)
+        cadre.locator("#chercher").click()
+        cadre.locator(".reponses li.trouve").first.wait_for(timeout=60000)
+        self.capture("7-whereme")
+        # Une page d'internet s'affiche dans la fenêtre, et on en revient.
+        cadre.locator("h1").evaluate("() => parent.postMessage({ juice: 'voir', adresse: 'https://example.com/' }, '*')")
+        page.wait_for_selector(".barre-page:has-text('example.com')", timeout=20000)
+        limite, vues = time.time() + 40, []
+        while time.time() < limite and not any("example.com" in v for v in vues):
+            time.sleep(1)
+            vues = [v["url"] for v in json.loads(ouvreur.open("http://127.0.0.1:9333/json").read())]
+        self.capture("8-page-interne")
+        self.assertTrue(any("example.com" in v for v in vues), vues)
+        page.click(".barre-page .retour")
+        page.wait_for_selector(".barre-page", state="detached", timeout=20000)
+        self.capture("9-retour")
+        cadre.locator("#arreter").click()
+        page.locator("button", has_text="← Mes apps").click()
+
         page.fill("#requete", "enlever le fond d'une photo")
         page.click("text=Chercher")
         page.wait_for_selector(".fiche, #resultats [role=alert]", timeout=60000)

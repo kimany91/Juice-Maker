@@ -66,7 +66,7 @@ $("dialogue").addEventListener("click", (e) => { if (e.target === $("dialogue"))
 // ------------------------------------------------------------------ cubes
 
 function initiales(nom) {
-  const mots = nom.split(/\s+/).filter(Boolean);
+  const mots = nom.split(/\s+|(?<=[a-z])(?=[A-Z])/).filter(Boolean);
   return ((mots[0]?.[0] || "?") + (mots[1]?.[0] || mots[0]?.[1] || "")).toUpperCase();
 }
 
@@ -384,13 +384,42 @@ async function traduireDetail(detail) {
   await debut;
 }
 
+/** Montre une page d'internet dans la fenêtre, sous une barre pour revenir. Sans fenêtre native : dans un onglet. */
+let pageVue = 0;
+async function voirPage(adresse) {
+  if (!/^https?:\/\//i.test(adresse)) return;
+  const numero = ++pageVue, retour = ouverte?.detail.nom || "Juice Maker";
+  const hote = h("span", { class: "hote" });
+  const montrer = (a) => { try { hote.textContent = new URL(a).hostname.replace(/^www\./, ""); } catch { /* page vide */ } };
+  montrer(adresse);
+  document.querySelector(".barre-page")?.remove();
+  const fermer = async () => { pageVue++; barrePage.remove(); await api("page/fermer", {}); };
+  const barrePage = h("div", { class: "barre barre-page" },
+    h("button", { class: "bouton retour", onclick: action(fermer) }, `← ${retour}`),
+    h("button", { class: "bouton", onclick: action(() => api("page/reculer", {})) }, "Page précédente"), hote);
+  document.body.append(barrePage);
+  try {
+    await api("page", { adresse, haut: Math.round(barrePage.getBoundingClientRect().bottom * devicePixelRatio) });
+  } catch {
+    barrePage.remove();
+    window.open(adresse, "_blank", "noopener");
+    return;
+  }
+  while (numero === pageVue) { // l'adresse affichée est toujours celle de la vraie page
+    await new Promise((r) => setTimeout(r, 1000));
+    const vue = await api("page").catch(() => null);
+    if (vue && numero === pageVue) montrer(vue.adresse);
+  }
+}
+
 const cadreDe = (source) => [...cadres.values()].find((c) => c.el.contentWindow === source);
 
 /** Les pages des apps demandent leurs traductions par message (voir traduire-page.js). */
 addEventListener("message", action(async (e) => {
   const cadre = cadreDe(e.source);
   if (!cadre || !e.data?.juice) return;
-  if (e.data.juice === "pret") {
+  if (e.data.juice === "voir" && cadre.integree) voirPage(String(e.data.adresse));
+  else if (e.data.juice === "pret") {
     cadre.traduisible = true;
     if (cadre.francais) e.source.postMessage({ juice: "langue", actif: true }, "*");
   } else if (e.data.juice === "traduire" && cadre.francais && Array.isArray(e.data.textes)) {
@@ -488,7 +517,7 @@ function barre() {
     h("span", { class: "pastille", "aria-hidden": "true" }), h("h2", {}, detail.nom), onglets,
     h("span", { class: "espace" }), detail.compte && h("button", { class: "bouton jus", title: `Cette app a besoin d'une clé (${detail.compte})`, onclick: chercherGratuit }, "Trouver sans clé"),
     h("span", { id: "outils-entree", class: "actions", style: { margin: "0", "flex-wrap": "nowrap" } }),
-    prete && h("button", { class: "bouton", onclick: basculerLangue }, detail.francais ? "Version originale" : "Traduire en français"),
+    prete && !detail.integree && h("button", { class: "bouton", onclick: basculerLangue }, detail.francais ? "Version originale" : "Traduire en français"),
     h("div", { class: "menu" }, boutonMenu, menu));
 }
 
@@ -822,6 +851,7 @@ function montrerCadre(cle, url) {
     $("cadres").append(cadre.el);
   }
   cadre.francais = !!ouverte.detail.francais;
+  cadre.integree = ouverte.detail.integree;
   if (cadre.traduisible) cadre.el.contentWindow.postMessage({ juice: "langue", actif: cadre.francais }, "*");
   for (const [c, { el }] of cadres) el.hidden = c !== cle;
   $("cadres").hidden = false;

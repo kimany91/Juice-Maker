@@ -710,10 +710,38 @@ def relire(app: App) -> None:
     """« Réessayer » : relit le projet, car une version plus récente de Juice Maker le comprend peut-être mieux."""
     infos = app.infos
     infos["insiste"] = True  # prévenu des serveurs manquants, on installe quand même
-    if any(c["type"] not in ("python", "node") for c in infos["composants"]):
+    if infos.get("integree") or any(c["type"] not in ("python", "node") for c in infos["composants"]):
         return
     nouvelle = decrire(app.projet, infos["nom"], infos.get("depot", ""))
     infos.update({k: v for k, v in nouvelle.items() if k not in ("nom", "description", "depot")})
+
+
+INTEGREES = {  # apps fournies avec Juice Maker : dossier -> (nom, description)
+    "whereme": ("WhereMe", "Retrouve ce qui est public sur toi : les comptes ouverts à ton pseudo et les sites qui ont repris ta photo."),
+}
+
+
+def installer_fichiers_integres(nom: str, projet: Path) -> bool:
+    """Met à jour les fichiers d'une app fournie. Renvoie True si ses dépendances ont changé."""
+    source = Path(__file__).with_name("integrees") / nom
+    avant = lire_texte(projet / "requirements.txt") if projet.exists() else None
+    projet.mkdir(parents=True, exist_ok=True)
+    fichiers = [f for f in source.iterdir() if f.is_file()]
+    for fichier in [*fichiers, Path(__file__).with_name("web") / "polices/bricolage.woff2"]:
+        shutil.copyfile(fichier, projet / fichier.name)
+    return avant != lire_texte(projet / "requirements.txt")
+
+
+def creer_integree(nom: str) -> App:
+    dossier = APPS / nom
+    installer_fichiers_integres(nom, dossier / "projet")
+    titre, description = INTEGREES[nom]
+    analyse = decrire(dossier / "projet", titre, "")
+    analyse["entrees"] = [dict(e, genre="web", titre=titre, formulaire=None) for e in analyse["entrees"][:1]]
+    app = App(dossier, dict(analyse, nom=titre, description=description, depot="", avertissements=[], integree=True, date="", etat="installation",
+                            erreur="", reglages={}, valeurs={}, couleur=0, creee=time.time()))
+    app.enregistrer()
+    return app
 
 
 def importer(archive: Path, nom_fichier: str, couleurs_prises=(), depot: str = "") -> App:

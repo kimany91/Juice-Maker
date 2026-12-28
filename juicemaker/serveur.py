@@ -42,6 +42,7 @@ class Atelier:
         self.executions: dict[tuple[str, str], Execution] = {}
         self.verrou = threading.RLock()
         self.choisir = None  # fourni par la fenêtre native : boîte de dialogue « ouvrir »
+        self.page = None  # fournie par la fenêtre native : affiche une page d'internet sous la barre
         self.quitter = lambda: None
         outils.preparer_dossiers()
         self.choisis: set[str] = set()  # fichiers désignés dans la fenêtre : on peut en montrer l'aperçu
@@ -60,8 +61,27 @@ class Atelier:
             elif app.infos.get("emplacement", str(app.dossier)) != str(app.dossier):
                 app.infos.update(etat="echec", erreur="Le dossier a été déplacé : il faut réinstaller l'app.")
             self.apps[app.id] = app
+        self.preparer_integrees()
         threading.Thread(target=ia.surveiller, args=(self.ia_utilisee,), daemon=True).start()
         threading.Thread(target=traducteur.surveiller, daemon=True).start()
+
+    def preparer_integrees(self) -> None:
+        """Les apps fournies avec Juice Maker : installées d'office, mises à jour avec lui, et jamais remises si on les supprime."""
+        for nom in installation.INTEGREES:
+            app = self.apps.get(nom)
+            try:
+                if app and not app.infos.get("integree") or nom in self.preferences.get("retirees", []):
+                    continue
+                if not app:
+                    if (APPS / nom).exists():
+                        outils.supprimer_dossier(APPS / nom)  # reste d'une installation coupée net
+                    app = self.apps[nom] = installation.creer_integree(nom)
+                    self.installer(app)
+                elif installation.installer_fichiers_integres(nom, app.projet) or app.infos["etat"] != "prete":
+                    self.installer(app)
+            except OSError:  # Juice Maker doit s'ouvrir quoi qu'il arrive
+                with open(outils.DONNEES / "erreurs.log", "a", encoding="utf-8") as f:
+                    traceback.print_exc(file=f)
 
     def ia_utilisee(self) -> bool:
         return any(x.en_cours and x.app.utilise_ia for x in list(self.executions.values()))
@@ -87,8 +107,8 @@ class Atelier:
         return dict(
             id=app.id, nom=i["nom"], description=i["description"], couleur=i["couleur"], etat=i["etat"],
             erreur=i.get("erreur", ""), icone=bool(i.get("icone")), etape=app.etape,
-            progression=round(app.progression, 1), cadre=dict(web="App web", bureau="Logiciel").get(i["entrees"][0]["genre"], "Outil") if i["entrees"] else "",
-            actives=self.en_cours(app), creee=i.get("creee", 0))
+            progression=round(app.progression, 1), cadre="JuiceMaker" if i.get("integree") else dict(web="App web", bureau="Logiciel").get(i["entrees"][0]["genre"], "Outil") if i["entrees"] else "",
+            integree=bool(i.get("integree")), actives=self.en_cours(app), creee=i.get("creee", 0))
 
     def detail(self, app: App) -> dict:
         i = app.infos
@@ -176,6 +196,9 @@ class Atelier:
         if (app.dossier / "juice.json").exists():
             raise ErreurJuice("Un fichier de l'app est encore utilisé. Ferme-la puis réessaie.")
         self.apps.pop(app.id, None)
+        if app.infos.get("integree"):
+            self.preferences["retirees"] = [*self.preferences.get("retirees", []), app.id]
+            outils.ecrire_json(outils.DONNEES / "preferences.json", self.preferences)
 
     def regler(self, app: App, corps: dict) -> None:
         connus = {c["cle"]: c for c in app.infos["env"]}
@@ -384,6 +407,16 @@ class Requete(BaseHTTPRequestHandler):
             case ("POST", ["preferences"]):
                 atelier.preferences.update({k: v for k, v in self._corps().items() if k in ("francais",)})
                 return outils.ecrire_json(outils.DONNEES / "preferences.json", atelier.preferences)
+            case ("GET", ["page"]):
+                return dict(adresse=atelier.page.adresse if atelier.page else "")
+            case ("POST", ["page"]):
+                corps = self._corps()
+                adresse = str(corps.get("adresse", ""))
+                if not atelier.page or not re.match(r"https?://[^\s/]+\.[^\s/]", adresse):
+                    raise ErreurJuice("Cette page ne peut pas s'afficher ici.")
+                return atelier.page.ouvrir(adresse, max(0, min(int(corps.get("haut", 0)), 600)))
+            case ("POST", ["page", "reculer" | "fermer" as geste]):
+                return getattr(atelier.page, geste)() if atelier.page else None
             case ("GET", ["traducteur"]):
                 return dict(installe=traducteur.installe(), etape=traducteur.etape)
             case ("POST", ["choisir"]):

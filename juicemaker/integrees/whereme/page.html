@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhereMe</title>
+<style>
+@font-face { font-family: "Bricolage"; src: url(/bricolage.woff2) format("woff2"); font-weight: 200 800; }
+:root {
+  color-scheme: light dark;
+  --fond: #f3f6f0; --surface: #fff; --creux: #e8eee4; --encre: #16241b; --discret: #55655a; --trait: #d3ddcf;
+  --jus: #ff8a1f; --clair: #ffb35c; --accent: #b84a00; --sur-accent: #fff; --alerte: #a8142c; --oui: #3f6200;
+  --titre: "Bricolage", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --fond: #111a14; --surface: #1a261e; --creux: #223127; --encre: #e9f1ea; --discret: #a0b3a5; --trait: #31443a;
+  --accent: #ffb35c; --sur-accent: #14201a; --alerte: #ff9aa6; --oui: #b3dd55;
+} }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--fond); color: var(--encre); font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1160px; margin: 0 auto; padding: 34px 32px 60px; }
+h1, h2, h3 { font-family: var(--titre); line-height: 1.15; margin: 0; text-wrap: balance; }
+h1 { font-size: 34px; font-weight: 750; letter-spacing: -.02em; }
+.sous-titre { margin: 6px 0 28px; color: var(--discret); font-size: 16px; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.deux { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--trait); border-radius: 12px; background: var(--surface); }
+.deux > * { padding: 24px 26px 26px; min-width: 0; margin: 0; }
+.deux > * + * { border-left: 1px solid var(--trait); }
+.deux h2 { font-size: 21px; }
+.deux p { margin: 6px 0 16px; color: var(--discret); }
+.bouton { border: 1px solid var(--trait); background: var(--surface); border-radius: 8px; padding: 9px 16px; font-weight: 600; }
+.bouton:hover { border-color: var(--discret); }
+.bouton.jus { background: var(--accent); border-color: var(--accent); color: var(--sur-accent); }
+.bouton.jus:hover { filter: brightness(1.12); }
+.bouton:disabled { opacity: .55; cursor: default; }
+input[type=text] { width: 100%; font-size: 17px; padding: 12px 15px; border: 2px solid var(--trait); border-radius: 10px; background: var(--fond); }
+input[type=text]:focus { outline: none; border-color: var(--jus); }
+input::placeholder { color: var(--discret); }
+#proches p { margin: 14px 0 8px; font-size: 14px; }
+.variantes { display: flex; flex-wrap: wrap; gap: 6px; }
+.variantes button { border: 1px solid var(--trait); background: var(--creux); border-radius: 6px; padding: 3px 9px; font-size: 14px; }
+.variantes button:hover { border-color: var(--discret); }
+.variantes button[aria-pressed=false] { background: none; color: var(--discret); text-decoration: line-through; }
+fieldset { border: 0; padding: 0; margin: 16px 0 18px; display: grid; gap: 6px; }
+fieldset label { display: flex; gap: 9px; align-items: baseline; }
+fieldset small { color: var(--discret); font-size: 14px; }
+input[type=radio] { accent-color: var(--accent); }
+.depot { display: grid; place-items: center; text-align: center; min-height: 148px; width: 100%; border: 2px dashed var(--trait); border-radius: 10px;
+  background: var(--fond); padding: 18px; color: var(--discret); }
+.depot:hover, .depot.dessus { border-color: var(--jus); color: var(--encre); }
+.photo { display: flex; gap: 18px; align-items: flex-start; }
+.photo img { width: 132px; height: 148px; object-fit: cover; border-radius: 10px; flex: none; }
+.moteurs { display: grid; gap: 8px; flex: 1; min-width: 0; }
+.moteurs p { margin: 0 0 4px; }
+.moteurs .bouton { justify-self: start; }
+.lien { border: 0; background: none; padding: 4px 0; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; justify-self: start; }
+.message { margin: 14px 0 0 !important; color: var(--encre) !important; }
+.message.erreur { color: var(--alerte) !important; }
+.message a { color: var(--accent); font-weight: 600; text-underline-offset: 3px; }
+#resultats { margin-top: 36px; }
+.avance { display: flex; align-items: center; gap: 16px; }
+.avance h2 { font-size: 24px; margin-right: auto; }
+progress { width: 100%; height: 8px; margin: 14px 0 0; border: 0; border-radius: 4px; overflow: hidden; background: var(--creux); accent-color: var(--jus); display: block; }
+progress::-webkit-progress-bar { background: var(--creux); }
+progress::-webkit-progress-value { background: var(--jus); transition: width .5s; }
+.rappel { color: var(--discret); max-width: 75ch; margin: 14px 0 0; }
+.pseudo { margin-top: 30px; }
+.pseudo h3 { font-size: 20px; margin-bottom: 14px; overflow-wrap: anywhere; }
+.pseudo h4 { margin: 24px 0 10px; font: 600 15px/1.3 inherit; }
+.pseudo a { color: var(--accent); text-underline-offset: 3px; }
+.cartes, .noms { list-style: none; margin: 0; padding: 0; display: grid; }
+.cartes { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 4px 20px; margin-left: -10px; }
+.cartes li > * { display: flex; gap: 14px; align-items: flex-start; padding: 10px; border-radius: 10px; color: inherit; text-decoration: none; min-width: 0; }
+.cartes a:hover { background: var(--creux); }
+.cartes img, .sans-photo { width: 52px; height: 52px; border-radius: 50%; flex: none; object-fit: cover; background: var(--creux); }
+.sans-photo { display: grid; place-items: center; font: 700 21px/1 var(--titre); color: var(--discret); }
+.cartes .texte { display: grid; min-width: 0; line-height: 1.35; }
+.cartes .texte > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cartes a strong { color: var(--accent); }
+.cartes small { font-size: 14px; color: var(--discret); }
+.cartes em { font-style: normal; font-weight: 600; color: var(--oui); }
+.identique > * { background: color-mix(in srgb, var(--jus) 16%, transparent); }
+.petites { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.petites img, .petites .sans-photo { width: 38px; height: 38px; font-size: 16px; }
+.petites small { display: none; }
+.suite { margin: 14px 0 0; max-width: 90ch; }
+.noms { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 5px 20px; }
+.noms li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+dialog { border: 0; border-radius: 14px; padding: 28px 30px; max-width: 520px; background: var(--surface); color: var(--encre); }
+dialog::backdrop { background: rgb(12 20 15 / .55); }
+dialog h2 { font-size: 21px; }
+dialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+@media (max-width: 820px) {
+  main { padding: 24px 18px 48px; }
+  .deux { grid-template-columns: 1fr; }
+  .deux > * + * { border-left: 0; border-top: 1px solid var(--trait); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>WhereMe</h1>
+  <p class="sous-titre">Retrouve ce qui est public sur toi. Rien n'est enregistré.</p>
+  <div class="deux">
+    <form id="pseudos" novalidate>
+      <h2>Mes comptes</h2>
+      <p>Tape tes pseudos, même les vieux. WhereMe regarde sur quels sites ils existent.</p>
+      <input type="text" id="saisie" aria-label="Mes pseudos" placeholder="pseudo1, pseudo2" autocomplete="off" spellcheck="false" maxlength="220">
+      <div id="proches" hidden>
+        <p id="proches-titre">Je cherche aussi ces variantes. Clique pour en retirer une.</p>
+        <div class="variantes" id="variantes"></div>
+      </div>
+      <fieldset>
+        <label><input type="radio" name="nombre" value="500" checked><span>Rapide <small>les réseaux connus et environ 500 sites</small></span></label>
+        <label><input type="radio" name="nombre" value="3000"><span>Complète <small>environ 3 000 sites, plusieurs minutes</small></span></label>
+      </fieldset>
+      <button class="bouton jus" id="chercher">Chercher mes comptes</button>
+      <p class="message erreur" id="erreur-pseudos" role="alert" hidden></p>
+    </form>
+    <section>
+      <h2>Mes photos</h2>
+      <p>Ajoute une photo de toi. WhereMe signale les comptes qui l'ont en photo de profil. La comparaison se fait sur ton PC.</p>
+      <input type="file" id="fichier" accept="image/*" hidden>
+      <button class="depot" id="depot" type="button">Clique pour choisir une photo, ou glisse-la ici</button>
+      <div class="photo" id="photo" hidden>
+        <img id="apercu" alt="Ta photo">
+        <div class="moteurs">
+          <p>Et pour trouver les sites qui ont repris cette image :</p>
+          <button class="bouton" type="button" id="web">Chercher dans tout le web</button>
+          <button class="lien" type="button" id="changer">Changer de photo</button>
+        </div>
+      </div>
+      <p class="message" id="message-photo" role="status" hidden></p>
+    </section>
+  </div>
+  <section id="resultats" hidden>
+    <div class="avance"><h2 id="titre" role="status"></h2><button class="bouton" id="copier" hidden>Copier les liens</button><button class="bouton" id="arreter">Arrêter</button></div>
+    <progress id="progression" max="100" aria-label="Avancement"></progress>
+    <p class="rappel">Un compte trouvé porte ton pseudo, mais il peut être à quelqu'un d'autre : ouvre-le pour vérifier. Instagram, Facebook et quelques autres ne répondent pas toujours.</p>
+    <div id="liste"></div>
+  </section>
+</main>
+<dialog id="accord">
+  <h2>Envoyer ta photo à Google ?</h2>
+  <p>C'est Google Lens qui cherche dans le web : il recevra la photo, sans le lieu ni la date de prise de vue. Les résultats s'affichent ici. Envoie seulement une photo de toi.</p>
+  <div class="actions"><button class="bouton" id="refuser">Annuler</button><button class="bouton jus" id="accepter">C'est ma photo, l'envoyer</button></div>
+</dialog>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (nom, props = {}, ...enfants) => { const e = Object.assign(document.createElement(nom), props); e.append(...enfants); return e; };
+const envoyer = async (chemin, corps) => {
+  const r = await fetch(chemin, { method: "POST", headers: { "X-WhereMe": "1" }, body: corps });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.erreur || "WhereMe ne répond pas.");
+  return d;
+};
+/** Les pages s'affichent dans Juice Maker ; hors de Juice Maker, dans un onglet. */
+const voir = (adresse) => { if (window !== parent) parent.postMessage({ juice: "voir", adresse }, "*"); else window.open(adresse, "_blank", "noopener"); };
+const dehors = (adresse, ...contenu) => {
+  const a = el("a", { href: adresse, target: "_blank", rel: "noopener noreferrer", onclick: (e) => { e.preventDefault(); voir(adresse); } }, ...contenu);
+  return a;
+};
+
+/* ---------------------------------------------------------------- comptes */
+let suivi = 0, liens = [];
+const compteTexte = (r) => r.affiche && r.affiche.toLowerCase() !== r.nom.toLowerCase() ? r.affiche : "";
+const portrait = (r) => r.photo ? el("img", { src: "/photo/" + r.photo, alt: "", loading: "lazy" }) : el("span", { className: "sans-photo", textContent: r.nom[0].toUpperCase() });
+
+function carte(r) {
+  const texte = el("span", { className: "texte" }, el("strong", { textContent: r.nom }));
+  if (r.identique) texte.append(el("em", { textContent: "Même photo que toi" }));
+  if (compteTexte(r)) texte.append(el("span", { textContent: r.affiche }));
+  texte.append(el("small", { textContent: r.lien ? r.bio : "Ce pseudo est pris, sans page publique à montrer." }));
+  return el("li", { className: r.identique ? "identique" : "" }, r.lien ? dehors(r.lien, portrait(r), texte) : el("div", {}, portrait(r), texte));
+}
+
+/** « À vérifier : Instagram, Facebook » : des noms à la suite, pas un tableau de lignes vides. */
+function phrase(debut, liste, lien) {
+  if (!liste.length) return [];
+  const p = el("p", { className: "suite" }, debut);
+  liste.forEach((r, i) => p.append(i ? ", " : "", lien && r.lien ? dehors(r.lien, r.nom) : r.nom));
+  p.append(".");
+  return [p];
+}
+
+function blocPseudo(p) {
+  const etat = (e) => p.grands.filter((r) => r.etat === e);
+  const cartes = [...p.autres.filter((r) => r.identique), ...etat("trouve")].sort((a, b) => b.identique - a.identique);
+  const autres = p.autres.filter((r) => !r.identique);
+  return el("div", { className: "pseudo" }, el("h3", { textContent: p.pseudo }),
+    ...(cartes.length ? [el("ul", { className: "cartes" }, ...cartes.map(carte))] : []),
+    ...phrase("À vérifier toi-même : ", etat("verifier"), true),
+    ...phrase("Rien trouvé sur ", etat("rien"), false),
+    ...(autres.length ? [el("h4", { textContent: `Autres sites (${autres.length})` }),
+      el("ul", { className: "noms" }, ...autres.map((r) => el("li", {}, dehors(r.lien, r.nom))))] : []));
+}
+
+const compter = (n) => `${n} compte${n > 1 ? "s" : ""}`;
+function partieVariantes(proches) {
+  if (!proches.length) return [];
+  return [el("div", { className: "pseudo" }, el("h3", { textContent: "Avec des variantes" }),
+    el("p", { className: "rappel", textContent: "De la plus proche à la plus lointaine. Beaucoup seront à d'autres gens : la photo aide à reconnaître les tiens." }),
+    ...proches.flatMap((v) => [el("h4", { textContent: v.pseudo }), el("ul", { className: "cartes petites" }, ...v.comptes.map(carte))]))];
+}
+
+let dernier = "";
+function dessiner(b) {
+  const marche = b.etat === "en cours";
+  const trouves = b.pseudos.flatMap((p) => [...p.grands, ...p.autres].filter((r) => r.etat === "trouve"));
+  const autour = b.proches.flatMap((v) => v.comptes.map((c) => ({ ...c, nom: `${v.pseudo}, ${c.nom}` })));
+  const nombre = compter(trouves.length);
+  liens = [...trouves.filter((r) => r.lien), ...autour].map((r) => `${r.nom} : ${r.lien}`);
+  $("titre").textContent = b.etat === "erreur" ? "La recherche s'est arrêtée" : marche ? (b.controle ? "Je vérifie les réponses…" : b.total ? `${nombre} pour l'instant…` : "Je prépare la recherche…")
+    : trouves.length ? `${nombre} trouvé${trouves.length > 1 ? "s" : ""}` : "Aucun compte à ce pseudo exact";
+  if (!marche && autour.length) $("titre").textContent += `, ${autour.length} avec des variantes`;
+  if (b.total) $("progression").value = 100 * b.fait / b.total; else $("progression").removeAttribute("value");
+  $("progression").hidden = $("arreter").hidden = !marche;
+  $("chercher").disabled = marche;
+  $("copier").hidden = marche || !liens.length;
+  if (b.etat === "erreur") { $("erreur-pseudos").hidden = false; $("erreur-pseudos").textContent = "Vérifie ta connexion internet, puis recommence. " + b.erreur; }
+  const signature = JSON.stringify([b.pseudos, b.proches]);
+  if (signature === dernier) return;
+  dernier = signature;
+  $("liste").replaceChildren(...b.pseudos.filter((p) => p.grands.length + p.autres.length).map(blocPseudo), ...partieVariantes(b.proches));
+}
+
+async function suivre() {
+  const numero = ++suivi;
+  while (numero === suivi) {
+    let b;
+    try { b = await (await fetch("/api/bilan")).json(); } catch { b = null; }
+    if (numero !== suivi) return;
+    if (b && !b.etat) return;
+    if (b) { $("resultats").hidden = false; dessiner(b); if (b.etat !== "en cours") return; }
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}
+
+/** Les variantes suivent la saisie ; celles que tu retires restent retirées. */
+const retirees = new Set();
+let minuteur = 0;
+async function montrerVariantes() {
+  const saisie = $("saisie").value;
+  const { variantes } = await (await fetch("/api/variantes?pseudos=" + encodeURIComponent(saisie))).json();
+  if (saisie !== $("saisie").value) return;
+  $("proches").hidden = !variantes.length;
+  $("variantes").replaceChildren(...variantes.map((v) => {
+    const b = el("button", { type: "button", textContent: v, onclick: () => {
+      if (!retirees.delete(v)) retirees.add(v);
+      b.setAttribute("aria-pressed", !retirees.has(v));
+    } });
+    b.setAttribute("aria-pressed", !retirees.has(v));
+    return b;
+  }));
+}
+$("saisie").oninput = () => { clearTimeout(minuteur); minuteur = setTimeout(() => montrerVariantes().catch(() => {}), 250); };
+
+$("pseudos").onsubmit = async (e) => {
+  e.preventDefault();
+  $("erreur-pseudos").hidden = true;
+  try {
+    clearTimeout(minuteur);
+    await montrerVariantes();
+    const variantes = [...$("variantes").children].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent);
+    await envoyer("/api/pseudos", JSON.stringify({ variantes: $("proches").hidden ? [] : variantes, pseudos: $("saisie").value, nombre: +document.querySelector("[name=nombre]:checked").value }));
+    suivre();
+  } catch (erreur) { $("erreur-pseudos").hidden = false; $("erreur-pseudos").textContent = erreur.message; $("saisie").focus(); }
+};
+$("arreter").onclick = () => envoyer("/api/arreter", "").catch(() => {});
+$("copier").onclick = async () => {
+  try { await navigator.clipboard.writeText(liens.join("\n")); $("copier").textContent = "Copié"; } catch { $("copier").textContent = "Copie refusée"; }
+  setTimeout(() => { $("copier").textContent = "Copier les liens"; }, 2000);
+};
+suivre();
+
+/* ----------------------------------------------------------------- photos */
+let image = null;
+const dire = (...morceaux) => { $("message-photo").hidden = !morceaux.length; $("message-photo").replaceChildren(...morceaux); };
+
+async function choisir(fichier) {
+  if (!fichier) return;
+  dire();
+  try {
+    const bitmap = await createImageBitmap(fichier), echelle = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    // Redessinée ici : la photo envoyée ne contient plus ni le lieu ni la date de prise de vue.
+    image = el("canvas", { width: Math.max(1, Math.round(bitmap.width * echelle)), height: Math.max(1, Math.round(bitmap.height * echelle)) });
+    const dessin = image.getContext("2d");
+    dessin.fillStyle = "#fff"; dessin.fillRect(0, 0, image.width, image.height);
+    dessin.drawImage(bitmap, 0, 0, image.width, image.height);
+    $("apercu").src = image.toDataURL("image/jpeg", .85);
+    $("photo").hidden = false; $("depot").hidden = true;
+    const { comparable } = await envoyer("/api/ma-photo", await enFichier("image/jpeg"));
+    if (!comparable) dire("Cette image est trop unie pour être comparée. Essaie avec une autre photo.");
+    dernier = ""; suivre();
+  } catch { dire("Je n'arrive pas à lire cette image. Essaie avec une photo JPG ou PNG."); }
+}
+const enFichier = (type) => new Promise((r) => image.toBlob(r, type, .9));
+$("depot").onclick = $("changer").onclick = () => { $("fichier").value = ""; $("fichier").click(); };
+$("fichier").onchange = () => choisir($("fichier").files[0]);
+document.addEventListener("dragover", (e) => { e.preventDefault(); $("depot").classList.add("dessus"); });
+document.addEventListener("dragleave", () => $("depot").classList.remove("dessus"));
+document.addEventListener("drop", (e) => { e.preventDefault(); $("depot").classList.remove("dessus"); choisir(e.dataTransfer.files[0]); });
+
+$("web").onclick = () => $("accord").showModal();
+$("refuser").onclick = () => $("accord").close();
+$("accepter").onclick = async () => {
+  $("accord").close();
+  $("web").disabled = true;
+  dire("J'envoie la photo à Google Lens…");
+  const { adresse } = await envoyer("/api/photo", await enFichier("image/jpeg")).catch(() => ({ adresse: "" }));
+  $("web").disabled = false;
+  if (!adresse) return dire("Google n'a pas accepté la photo. Réessaie dans quelques minutes.");
+  dire(dehors(adresse, "Revoir les résultats"), ". « Correspondances exactes » montre les sites qui ont repris la même image.");
+  voir(adresse);
+};
+</script>
+</body>
+</html>

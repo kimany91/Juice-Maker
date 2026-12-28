@@ -14,6 +14,7 @@ a = Analysis(
         (str(racine / "juicemaker/sonde.py"), "juicemaker"),
         (str(racine / "build/embarque"), "embarque"),
         (str(racine / "juicemaker/greffon"), "juicemaker/greffon"),
+        (str(racine / "juicemaker/integrees"), "juicemaker/integrees"),
     ],
     binaries=collect_dynamic_libs("ctranslate2"),
     hiddenimports=["ctranslate2", "sentencepiece", "webview.platforms.edgechromium", "webview.platforms.winforms"],
