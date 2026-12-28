@@ -23,6 +23,8 @@ from .analyse import lire_texte
 from .execution import Execution
 from .ia_locale import ia
 from .installation import App
+from .recherche import lire_readme, recherche
+from .traduction import traducteur
 from .outils import APPS, ErreurJuice
 
 WEB = Path(__file__).with_name("web")
@@ -41,6 +43,10 @@ class Atelier:
         self.choisir = None  # fourni par la fenêtre native : boîte de dialogue « ouvrir »
         self.quitter = lambda: None
         outils.preparer_dossiers()
+        try:
+            self.preferences = json.loads((outils.DONNEES / "preferences.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.preferences = {}
         for fiche in sorted(APPS.glob("*/juice.json")):
             try:
                 app = App(fiche.parent, json.loads(fiche.read_text(encoding="utf-8")))
@@ -52,6 +58,7 @@ class Atelier:
                 app.infos.update(etat="echec", erreur="Le dossier a été déplacé : il faut réinstaller l'app.")
             self.apps[app.id] = app
         threading.Thread(target=ia.surveiller, args=(self.ia_utilisee,), daemon=True).start()
+        threading.Thread(target=traducteur.surveiller, daemon=True).start()
 
     def ia_utilisee(self) -> bool:
         return any(x.en_cours and x.app.utilise_ia for x in list(self.executions.values()))
@@ -88,7 +95,7 @@ class Atelier:
             entrees=[{k: e.get(k) for k in ("id", "titre", "genre", "cadre", "formulaire", "compagnon", "exemples")}
                      for e in i["entrees"]],
             valeurs=i.get("valeurs", {}), env=[dict(c, valeur=reglages.get(c["cle"], c["defaut"])) for c in i["env"]],
-            ia=app.utilise_ia, apercu=i.get("apercu", ""), dossier=str(app.dossier))
+            ia=app.utilise_ia, francais=bool(i.get("francais")), depot=i.get("depot", ""), apercu=i.get("apercu", ""), dossier=str(app.dossier))
 
     # ---------------------------------------------------------------- actions
 
@@ -99,10 +106,24 @@ class Atelier:
         app.infos["etat"] = "installation"
         threading.Thread(target=installation.installer, args=(app,), daemon=True).start()
 
-    def importer(self, archive: Path, nom: str) -> App:
+    def installer_depot(self, depot: str) -> App:
+        """Télécharge un dépôt trouvé par la recherche et l'installe, sans quitter l'app."""
+        if not re.fullmatch(r"[\w-]+/[\w.-]+", depot):
+            raise ErreurJuice("Adresse de dépôt invalide.")
+        existante = next((a for a in self.apps.values() if a.infos.get("depot", "").lower() == depot.lower()), None)
+        if existante:
+            return existante
+        archive = outils.CACHE / f"import-{secrets.token_hex(6)}.zip"
+        try:
+            outils.telecharger_fichier(f"https://codeload.github.com/{depot}/zip/HEAD", archive)
+            return self.importer(archive, depot.split("/")[1] + ".zip", depot)
+        finally:
+            archive.unlink(missing_ok=True)
+
+    def importer(self, archive: Path, nom: str, depot: str = "") -> App:
         with self.verrou:
             app = installation.importer(
-                archive, nom, [a.infos["couleur"] for a in self.apps.values()])
+                archive, nom, [a.infos["couleur"] for a in self.apps.values()], depot)
             self.apps[app.id] = app
         self.installer(app)
         return app
@@ -317,7 +338,7 @@ class Requete(BaseHTTPRequestHandler):
         atelier = self.atelier
         match (methode, parties):
             case ("GET", ["apps"]):
-                return dict(version=__version__, native=atelier.choisir is not None, apps=sorted(
+                return dict(version=__version__, native=atelier.choisir is not None, preferences=atelier.preferences, apps=sorted(
                     (atelier.resume(a) for a in list(atelier.apps.values())), key=lambda a: a["creee"]))
             case ("POST", ["importer"]):
                 archive = outils.CACHE / f"import-{secrets.token_hex(6)}.zip"
@@ -326,6 +347,28 @@ class Requete(BaseHTTPRequestHandler):
                     return atelier.resume(atelier.importer(archive, parametres.get("nom", "projet.zip")))
                 finally:
                     archive.unlink(missing_ok=True)
+            case ("GET", ["chercher"]):
+                resultat = recherche.chercher(
+                    parametres.get("q", ""), parametres.get("tri", ""), int(parametres.get("page", 1)),
+                    traducteur.en_anglais if traducteur.installe() else None)
+                installes = {a.infos.get("depot", "").lower(): a.id for a in list(atelier.apps.values())}
+                return dict(resultat, resultats=[
+                    dict(f, app=installes.get(f["depot"].lower(), "")) for f in resultat["resultats"]])
+            case ("GET", ["page"]):
+                depot = parametres.get("depot", "")
+                if not re.fullmatch(r"[\w-]+/[\w.-]+", depot):
+                    raise ErreurJuice("Adresse de dépôt invalide.")
+                return dict(texte=lire_readme(depot))
+            case ("POST", ["installer"]):
+                return atelier.resume(atelier.installer_depot(str(self._corps().get("depot", ""))))
+            case ("POST", ["traduire"]):
+                textes = [str(t) for t in self._corps().get("textes", [])][:3000]
+                return dict(textes=traducteur.en_francais(textes))
+            case ("POST", ["preferences"]):
+                atelier.preferences.update({k: v for k, v in self._corps().items() if k in ("francais",)})
+                return outils.ecrire_json(outils.DONNEES / "preferences.json", atelier.preferences)
+            case ("GET", ["traducteur"]):
+                return dict(installe=traducteur.installe(), etape=traducteur.etape)
             case ("POST", ["choisir"]):
                 corps = self._corps()
                 if not atelier.choisir:
@@ -389,6 +432,9 @@ class Requete(BaseHTTPRequestHandler):
                 return None
             case ("POST", "reglages"):
                 return atelier.regler(app, self._corps())
+            case ("POST", "langue"):
+                app.infos["francais"] = bool(self._corps().get("actif"))
+                return app.enregistrer()
             case ("POST", "reinstaller"):
                 return atelier.installer(app)
             case ("POST", "supprimer"):

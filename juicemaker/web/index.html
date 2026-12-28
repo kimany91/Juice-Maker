@@ -11,20 +11,24 @@
 <body>
 <main id="accueil" class="ecran">
   <header class="entete">
-    <h1><img src="/icone.svg" alt="" width="40" height="40">Juice Maker</h1>
-    <button class="bouton plein" id="ajouter" hidden>Ajouter un projet</button>
+    <h1><button id="logo" title="Revenir à mes apps"><img src="/icone.svg" alt="" width="40" height="40">Juice Maker</button></h1>
+    <button class="bouton" id="ajouter">Ajouter un zip</button>
   </header>
-  <section id="vide" hidden>
-    <button id="depot" class="depot">
-      <span class="depot-cube" aria-hidden="true"></span>
-      <strong>Dépose ici le zip d'un projet GitHub</strong>
-      <span>ou clique pour le choisir. Juice Maker installe tout et prépare son interface.</span>
-    </button>
-    <p class="astuce">Pour l'obtenir : sur la page GitHub du projet, bouton vert <b>Code</b>, puis <b>Download ZIP</b>.</p>
+  <form id="recherche" class="recherche" role="search">
+    <label for="requete">Que veux-tu installer ?</label>
+    <div class="ligne">
+      <input id="requete" type="search" autocomplete="off" spellcheck="false" placeholder="Une idée ou un mot-clé, en français ou en anglais : enlever le fond d'une photo">
+      <button class="bouton plein">Chercher</button>
+    </div>
+    <div class="themes" id="themes" aria-label="Thèmes"></div>
+  </form>
+  <section id="resultats" hidden></section>
+  <section id="mes-apps">
+    <p id="vide" class="vide" hidden>Tes apps apparaîtront ici. Cherche un programme ci-dessus : Juice Maker le télécharge, l'installe et prépare son interface.</p>
+    <div id="grille" class="grille" aria-label="Mes apps"></div>
   </section>
-  <section id="grille" class="grille" aria-label="Mes apps"></section>
   <footer class="pied">
-    <span>Une app installée a accès à tes fichiers, comme n'importe quel logiciel. N'ajoute que des projets en qui tu as confiance.</span>
+    <span>Une app installée a accès à tes fichiers, comme n'importe quel logiciel. N'installe que des projets en qui tu as confiance.</span>
     <span class="version">v%VERSION%</span>
   </footer>
 </main>

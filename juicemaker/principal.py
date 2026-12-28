@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sys
 import threading
 import traceback
@@ -11,6 +12,7 @@ import webbrowser
 
 from . import outils, serveur
 from .ia_locale import ia
+from .traduction import traducteur
 from .outils import INSTALLE, WINDOWS
 
 TITRE = "Juice Maker"
@@ -32,6 +34,7 @@ def main() -> None:
     if not verrou.pris:
         mettre_au_premier_plan()
         return
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # pour passer par le nettoyage final
     atelier = serveur.Atelier()
     _, adresse = serveur.demarrer(atelier)
     try:
@@ -42,11 +45,12 @@ def main() -> None:
             fin.wait()
         elif not fenetre_native(atelier, adresse):
             fenetre_navigateur(atelier, adresse)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, SystemExit):
         pass
     finally:
         atelier.arreter()
         ia.arreter()
+        traducteur.arreter()
         verrou.liberer()
     # Des fils d'exécution (téléchargements…) peuvent encore tourner : on ne les attend pas.
     for app in atelier.apps.values():
@@ -57,6 +61,24 @@ def main() -> None:
 
 
 # --------------------------------------------------------------------------- fenêtre
+
+
+def activer_traduction_des_pages():
+    """Glisse traduire-page.js dans toutes les pages, y compris celles des apps intégrées."""
+    try:
+        from webview.platforms.edgechromium import EdgeChrome
+    except Exception:  # noqa: BLE001 - la fenêtre marchera, sans traduction des pages intégrées
+        return traceback.print_exc()
+
+    script = (serveur.WEB / "traduire-page.js").read_text(encoding="utf-8")
+    original = EdgeChrome.on_webview_ready
+
+    def pret(self, sender, args):
+        if args.IsSuccess:
+            sender.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(script)
+        original(self, sender, args)
+
+    EdgeChrome.on_webview_ready = pret
 
 
 def fenetre_native(atelier: serveur.Atelier, adresse: str) -> bool:
@@ -80,6 +102,8 @@ def fenetre_native(atelier: serveur.Atelier, adresse: str) -> bool:
     atelier.choisir = choisir
     atelier.quitter = fenetre.destroy
     try:
+        if WINDOWS:
+            activer_traduction_des_pages()
         webview.start(gui="edgechromium" if WINDOWS else None, private_mode=False,
                       storage_path=str(outils.DONNEES / "fenetre"))
     except Exception:  # noqa: BLE001 - WebView2 absent : on se rabat sur le navigateur

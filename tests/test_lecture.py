@@ -1,0 +1,187 @@
+"""Analyse, formulaires et lecture de la page GitHub : rapide, sans réseau."""
+
+import ast
+import os
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).parent.parent), str(Path(__file__).parent)]
+os.environ.setdefault("JUICE_RACINE", tempfile.mkdtemp())
+
+from juicemaker import analyse, formulaires, installation, lecture, version_prete  # noqa: E402
+from juicemaker.outils import ErreurJuice  # noqa: E402
+from projets import CLICK, IMAGE, PROJETS  # noqa: E402
+
+
+class Base(unittest.TestCase):
+    def projet(self, fichiers: dict, nom="projet") -> Path:
+        dossier = tempfile.TemporaryDirectory()
+        self.addCleanup(dossier.cleanup)
+        racine = Path(dossier.name) / nom
+        for chemin, contenu in fichiers.items():
+            (racine / chemin).parent.mkdir(parents=True, exist_ok=True)
+            (racine / chemin).write_text(contenu, encoding="utf-8")
+        return racine
+
+
+class TestAnalyse(Base):
+    def test_genres(self):
+        attendus = {"pixel-art": "formulaire", "site-flask": "web", "salutations": "formulaire", "quiz": "console",
+                    "page": "web", "serveur-node": "web"}
+        for nom, genre in attendus.items():
+            with self.subTest(nom):
+                resultat = analyse.analyser(self.projet(PROJETS[nom], nom))
+                self.assertEqual(resultat["entrees"][0]["genre"], genre)
+
+    def test_interface_web_avant_les_scripts(self):
+        r = analyse.analyser(self.projet({
+            "webui.py": "import gradio as gr\ngr.Interface(str, 'text', 'text').launch()",
+            "train.py": "import argparse\nif __name__ == '__main__':\n    argparse.ArgumentParser().parse_args()",
+            "setup.py": "from setuptools import setup\nsetup()",
+        }))
+        self.assertEqual([e["id"] for e in r["entrees"]], ["webui.py", "train.py"])
+
+    def test_dependances_deduites_des_imports(self):
+        r = analyse.analyser(self.projet({"main.py": "import cv2, os, aide\nprint(1)", "aide.py": "import yaml"}))
+        self.assertEqual(r["composants"][0]["imports"], ["cv2", "yaml"])
+
+    def test_backend_et_frontend(self):
+        r = analyse.analyser(self.projet({
+            "backend/requirements.txt": "flask", "backend/app.py": "from flask import Flask\napp = Flask(__name__)\napp.run()",
+            "frontend/package.json": '{"scripts": {"dev": "vite"}, "devDependencies": {"vite": "5"}}',
+        }))
+        self.assertEqual(r["entrees"][0]["cadre"], "Vite")
+        self.assertEqual(r["entrees"][0]["compagnon"], "app.py")
+
+    def test_projet_compile(self):
+        r = analyse.analyser(self.projet({"Cargo.toml": "", "src/main.rs": ""}))
+        self.assertEqual((r["entrees"], r["langage"]), ([], "Rust"))
+
+    def test_versions_python(self):
+        for contrainte, version, attendu in [
+            (">=3.9,<3.13", "3.11", True), ("^3.10", "3.9", False), (">3.10", "3.10", False), ("<3.11", "3.11", False),
+            ("==3.10.*", "3.10", True), (">= 3.8", "3.12", True), ("<3.12.4", "3.12", True), ("", "3.11", True)]:
+            self.assertEqual(analyse.compatible(version, contrainte), attendu, (contrainte, version))
+
+    def test_ia_seulement_si_necessaire(self):
+        principal = "from openai import OpenAI\nOpenAI()\n"
+        facultatif = "try:\n    import openai\nexcept ImportError:\n    openai = None\nprint(1)\n"
+        self.assertTrue(analyse.analyser(self.projet({"main.py": principal}))["ia"])
+        self.assertFalse(analyse.analyser(self.projet({"main.py": facultatif}))["ia"])
+
+    def test_secrets_internes(self):
+        r = analyse.analyser(self.projet({"main.py": "print(1)", ".env.example":
+                                          "SECRET_KEY=x\nJWT_SECRET=\nGOOGLE_CLIENT_SECRET=\nOPENAI_API_KEY=sk-xxx"}))
+        self.assertEqual([c["cle"] for c in r["env"] if c["interne"]], ["SECRET_KEY", "JWT_SECRET"])
+
+
+class TestFormulaires(Base):
+    def test_argparse_vers_commande(self):
+        f = formulaires.champs_depuis_code(ast.parse(IMAGE))
+        self.assertEqual([c["genre"] for c in f["champs"]], ["fichier", "sortie", "entier", "choix", "bascule"])
+        commande = formulaires.arguments(f, {"champs": {"input": "a b.png", "size": "16", "palette": "gray", "invert": True}})
+        self.assertEqual(commande, ["a b.png", "--palette", "gray", "--invert"])
+        with self.assertRaisesRegex(ValueError, "Il manque"):
+            formulaires.arguments(f, {})
+        with self.assertRaisesRegex(ValueError, "nombre"):
+            formulaires.arguments(f, {"champs": {"input": "a", "size": "gros"}})
+
+    def test_valeur_negative_et_arguments_libres(self):
+        f = formulaires.formulaire(dict(options=[dict(options=["--x"], nom="x", type="float")]))
+        self.assertEqual(formulaires.arguments(f, {"champs": {"x": "-2,5"}, "libre": '--y "un deux" C:\\a'}),
+                         ["--x=-2.5", "--y", "un deux", "C:\\a"])
+
+    def test_aide(self):
+        f = formulaires.champs_depuis_aide(
+            "Usage: outil [options] <fichier>\n\nOptions:\n  -p, --port <n>   port (default: 80)\n"
+            "  --verbose        parle\n  -h, --help       aide\n\nCommands:\n  build [opts]  construit\n")
+        self.assertEqual([(c["cle"], c["genre"]) for c in f["champs"]],
+                         [("fichier", "fichier"), ("port", "texte"), ("verbose", "bascule")])
+        self.assertEqual([s["nom"] for s in f["sous"]], ["build"])
+
+
+class TestPageGithub(Base):
+    def test_etapes(self):
+        racine = self.projet({"scripts/download_models.py": "", "requirements-extra.txt": ""})
+        page = """
+## Install
+```bash
+$ pip install -U monprojet[cpu,cli]
+$ pip install einops "timm>=0.9" && pip install onnxruntime-gpu
+pip install torch --index-url https://download.pytorch.org/whl/cu121
+pip install -r requirements-extra.txt
+pip install <something>
+python scripts/download_models.py --small
+python -m spacy download en_core_web_sm
+wget https://exemple.org/a/modele.pth -P weights
+wget https://exemple.org/x.pth -P ../../ailleurs
+curl https://exemple.org/install.sh | bash
+rm -rf /
+```
+## Development
+```
+pip install sphinx
+```
+"""
+        e = lecture.etapes_installation(page, racine, "monprojet")
+        self.assertEqual(e["paquets"], ["einops", "timm>=0.9"])
+        self.assertEqual(e["extras"], ["cli", "cpu"])
+        self.assertEqual(e["fichiers"], ["requirements-extra.txt"])
+        self.assertEqual(e["telechargements"], [dict(url="https://exemple.org/a/modele.pth", chemin="weights/modele.pth")])
+        self.assertEqual(e["python"], [["scripts/download_models.py", "--small"], ["-m", "spacy", "download", "en_core_web_sm"]])
+
+    def test_exemples_remplissent_le_formulaire(self):
+        entree = dict(id="pixelize.py", titre="pixelize.py", fichier="pixelize.py",
+                      formulaire=formulaires.champs_depuis_code(ast.parse(IMAGE)))
+        page = PROJETS["pixel-art"]["README.md"] + "\n| Option | Info |\n|---|---|\n| `--invert` | Swap dark and light |\n"
+        lecture.adapter(entree, page, Path("."))
+        self.assertEqual(entree["exemples"][0]["valeurs"]["champs"], {"size": "8", "palette": "gray"})
+        champs = {c["cle"]: c for c in entree["formulaire"]["champs"]}
+        self.assertTrue(champs["size"]["vedette"])
+        self.assertEqual(champs["invert"]["aide"], "Swap dark and light")
+
+    def test_depot_et_apercu(self):
+        page = "![b](https://img.shields.io/x.png)\n![s](https://github.com/moi/outil/blob/main/shot.png)\ngit clone https://github.com/moi/outil.git"
+        self.assertEqual(lecture.depot(page, "Outil"), "moi/outil")
+        self.assertEqual(lecture.apercu(page, Path(".")), "https://raw.githubusercontent.com/moi/outil/main/shot.png")
+
+
+class TestInstallation(Base):
+    def test_zip_piege(self):
+        dossier = self.projet({"x": ""})
+        archive = dossier / "piege.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("a/../../evade.txt", "x")
+        (dossier / "sortie").mkdir()
+        with self.assertRaisesRegex(ErreurJuice, "dangereux"):
+            installation.decompresser(archive, dossier / "sortie")
+        archive.write_text("pas un zip")
+        with self.assertRaisesRegex(ErreurJuice, "valide"):
+            installation.decompresser(archive, dossier / "sortie")
+
+    def test_requirements_sans_git(self):
+        texte = "outil @ git+https://github.com/a/outil.git@v1\n-e git+https://github.com/a/b#egg=b\nnumpy @ file:///tmp/x\nflask==2 # web"
+        self.assertEqual(installation.nettoyer_requirements(texte, avec_git=False).splitlines(), [
+            "outil @ https://github.com/a/outil/archive/v1.zip", "b @ https://github.com/a/b/archive/HEAD.zip",
+            "numpy", "flask==2 # web"])
+
+    def test_choix_de_la_version_prete(self):
+        noms = ["x-x86_64-pc-windows-msvc.zip", "x-x86_64-pc-windows-msvc.zip.sha256", "x-aarch64-pc-windows-msvc.zip",
+                "x-i686-pc-windows-msvc.zip", "x-setup.exe", "x-x86_64-unknown-linux-musl.tar.gz", "x-darwin-arm64.zip"]
+        fichiers = [{"name": n} for n in noms]
+        self.assertEqual(version_prete.choisir(fichiers, "windows", "x64")["name"], noms[0])
+        self.assertEqual(version_prete.choisir(fichiers, "windows", "arm64")["name"], noms[2])
+        self.assertEqual(version_prete.choisir(fichiers, "linux", "x64")["name"], noms[5])
+        self.assertIsNone(version_prete.choisir([{"name": "x-darwin.zip"}], "windows", "x64"))
+
+
+class TestSonde(Base):
+    def test_click(self):
+        self.assertEqual([c["cle"] for c in formulaires.champs_depuis_code(ast.parse(CLICK))["champs"]], ["name", "count", "shout"])
+
+
+if __name__ == "__main__":
+    unittest.main()

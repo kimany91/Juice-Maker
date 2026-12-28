@@ -89,7 +89,7 @@ class IALocale:
         outils.supprimer_dossier(self.moteur.parent)
         shutil.move(str(trouve.parent), self.moteur.parent)
         outils.supprimer_dossier(provisoire)
-        if WINDOWS and not (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/msvcp140.dll").exists():
+        if WINDOWS and not (outils.dll_systeme() / "msvcp140.dll").exists():
             # PC sans Visual C++ : on reprend les DLL déjà installées à côté de Python.
             for motif in ("msvcp140*.dll", "vcruntime140*.dll"):
                 for dll in (outils.OUTILS / "python").glob(f"*/{motif}"):

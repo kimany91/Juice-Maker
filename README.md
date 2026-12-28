@@ -1,1 +1,48 @@
-# Juice-Maker
+# Juice Maker
+
+Installe et utilise les projets GitHub comme de vraies apps, sans jamais ouvrir l'invite de commandes.
+
+Tu cherches une idée, tu cliques sur **Installer**, et Juice Maker s'occupe du reste : il télécharge le projet, installe tout ce qu'il lui faut dans son propre dossier et lui fabrique une interface. Tes apps apparaissent sous forme de cubes ; un clic les lance.
+
+## Installer Juice Maker
+
+Lance `JuiceMaker-Setup.exe` (Windows 10 ou 11, 64 bits). Aucun droit administrateur n'est demandé, et il n'y a rien d'autre à installer.
+
+Le Setup n'est pas signé : Windows peut afficher « Windows a protégé votre ordinateur ». Clique sur **Informations complémentaires**, puis **Exécuter quand même**.
+
+Le dernier Setup se trouve dans l'onglet [Actions](../../actions/workflows/setup.yml) : ouvre la dernière ligne verte, puis télécharge `JuiceMaker-Setup`.
+
+## Ce qu'il fait
+
+- **Chercher dans tout GitHub**, en français ou en anglais : un thème, un mot-clé, un nom ou l'adresse d'un projet. Les vrais programmes passent avant les tutoriels et les listes de liens.
+- **Installer tout seul** : la bonne version de Python ou de Node.js, les dépendances, les réglages. Chaque projet reste dans son dossier, sans toucher au reste de l'ordinateur.
+- **Lire la page GitHub** pour comprendre comment le logiciel s'utilise : étapes d'installation, exemples et options importantes se retrouvent dans l'interface.
+- **S'adapter au projet** : une app web s'ouvre directement dans la fenêtre, un script devient un formulaire avec des boutons et des choix de fichiers, un jeu ou un logiciel s'ouvre dans sa fenêtre.
+- **Traduire en français** les descriptions, les formulaires et les apps web. La traduction se fait sur l'ordinateur ; le traducteur (300 Mo) s'installe à la première utilisation.
+- **Se passer de clés** : quand un projet réclame un service d'IA payant, Juice Maker lui fournit une IA gratuite qui tourne sur l'ordinateur (2,7 Go, téléchargée la première fois).
+
+On peut aussi glisser le zip d'un projet dans la fenêtre.
+
+## Ses limites
+
+- Une app installée a accès à tes fichiers, comme n'importe quel logiciel. N'installe que des projets en qui tu as confiance.
+- Un projet qui doit être compilé (C++, Rust, Go…) ne marche que si son auteur publie une version prête pour Windows.
+- L'IA locale est moins forte que les services payants, et lente sur un ordinateur modeste. Elle ne remplace pas un compte personnel (Discord, Google…).
+- Beaucoup de projets d'IA demandent une carte graphique puissante.
+- Les logiciels qui ouvrent leur propre fenêtre ne sont pas traduits.
+- GitHub limite le nombre de recherches par minute ; Juice Maker relance alors la recherche tout seul.
+
+Tes apps se trouvent dans `%LOCALAPPDATA%\JuiceMaker`. La désinstallation propose de les supprimer aussi.
+
+## Développer
+
+Python 3.11 ou plus récent suffit, sans dépendance :
+
+```
+python juice.py                                 # ouvre Juice Maker
+python tests/test_lecture.py                    # tests rapides
+python tests/test_recherche.py
+python tests/test_complet.py                    # installe et lance de vrais projets (internet)
+```
+
+`pywebview` donne la vraie fenêtre ; sans lui, l'interface s'ouvre dans le navigateur. Le Setup est construit et essayé sur Windows par [`setup.yml`](.github/workflows/setup.yml).

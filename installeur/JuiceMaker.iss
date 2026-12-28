@@ -1,0 +1,75 @@
+﻿; Construit sortie\JuiceMaker-Setup.exe :  iscc installeur\JuiceMaker.iss
+; Installation pour l'utilisateur seul : aucun droit administrateur n'est demandé.
+#define Version "1.0.0"
+
+[Setup]
+AppId={{6B0E0C5B-7B0B-4B52-9C2B-3D5A1F7E8C01}
+AppName=Juice Maker
+AppVersion={#Version}
+AppPublisher=Juice Maker
+DefaultDirName={localappdata}\Programs\Juice Maker
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir=..\sortie
+OutputBaseFilename=JuiceMaker-Setup
+SetupIconFile=icone.ico
+UninstallDisplayIcon={app}\JuiceMaker.exe
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+
+[Languages]
+Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
+
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+
+[Files]
+Source: "..\dist\JuiceMaker\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Juice Maker"; Filename: "{app}\JuiceMaker.exe"
+Name: "{autodesktop}\Juice Maker"; Filename: "{app}\JuiceMaker.exe"
+
+[Run]
+Filename: "{app}\JuiceMaker.exe"; Description: "Ouvrir Juice Maker"; Flags: nowait postinstall skipifsilent
+
+[Code]
+const
+  CleWebView = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+function WebViewPresent: Boolean;
+var
+  Version: String;
+begin
+  Result := RegQueryStringValue(HKLM32, 'SOFTWARE\' + CleWebView, 'pv', Version)
+    or RegQueryStringValue(HKCU, 'Software\' + CleWebView, 'pv', Version);
+  Result := Result and (Version <> '') and (Version <> '0.0.0.0');
+end;
+
+{ La fenêtre utilise WebView2, déjà présent sur Windows 11 et la plupart des Windows 10.
+  S'il manque, on l'installe ; en cas d'échec, Juice Maker s'ouvrira dans le navigateur. }
+procedure CurStepChanged(Etape: TSetupStep);
+var
+  Code: Integer;
+begin
+  if (Etape = ssPostInstall) and not WebViewPresent then
+    try
+      DownloadTemporaryFile('https://go.microsoft.com/fwlink/p/?LinkId=2124703', 'webview2.exe', '', nil);
+      Exec(ExpandConstant('{tmp}\webview2.exe'), '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    except
+      Log('WebView2 non installé : ' + GetExceptionMessage);
+    end;
+end;
+
+procedure CurUninstallStepChanged(Etape: TUninstallStep);
+begin
+  if (Etape = usPostUninstall) and DirExists(ExpandConstant('{localappdata}\JuiceMaker')) then
+    if SuppressibleMsgBox('Supprimer aussi toutes les apps installées dans Juice Maker et leurs fichiers ?',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+      DelTree(ExpandConstant('{localappdata}\JuiceMaker'), True, True, True);
+end;

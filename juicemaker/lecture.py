@@ -12,6 +12,7 @@ n'est exécutée telle quelle dans un terminal.
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from pathlib import Path
@@ -66,7 +67,7 @@ def commandes(texte: str) -> list[tuple[str, list[str]]]:
                 except ValueError:
                     continue
                 if mots and re.fullmatch(r"[\w./-]+", mots[0]):
-                    resultat.append((" ".join(titres.values()), mots))
+                    resultat.append((" ".join(t for t in titres.values() if len(t) < 90), mots))
     return resultat
 
 
@@ -293,7 +294,22 @@ def _explications(texte: str) -> dict[str, str]:
     return trouvees
 
 
-def adapter(entree: dict, texte: str) -> None:
+def _sans_fichiers_fictifs(formulaire: dict, valeurs: dict, dossier: Path) -> None:
+    """Retire « path/to/input.png » ou « photo.jpg » : c'est à l'utilisateur de choisir son fichier."""
+    for c in formulaire["champs"]:
+        valeur = valeurs["champs"].get(c["cle"])
+        if isinstance(valeur, str) and c["genre"] in ("fichier", "dossier", "sortie", "texte", "zone"):
+            fictif = A_COMPLETER.search(valeur) or (
+                c["genre"] == "fichier" or not c["drapeau"]) and re.search(r"\.\w{2,5}$", valeur) \
+                and "://" not in valeur and not (dossier / valeur.splitlines()[0]).exists()
+            if fictif:
+                del valeurs["champs"][c["cle"]]
+    for s in formulaire["sous"]:
+        if s["nom"] == valeurs.get("sous"):
+            _sans_fichiers_fictifs(s, valeurs["sous_valeurs"], dossier)
+
+
+def adapter(entree: dict, texte: str, dossier: Path) -> None:
     """Adapte le formulaire d'une entrée à ce que raconte la page GitHub."""
     formulaire = entree.get("formulaire")
     if not formulaire:
@@ -315,7 +331,9 @@ def adapter(entree: dict, texte: str) -> None:
         if not valeurs:
             continue
         _mettre_en_vedette(formulaire, valeurs)
-        entree["exemples"].append(dict(titre=" ".join(arguments), valeurs=valeurs))
+        _sans_fichiers_fictifs(formulaire, valeurs, dossier)
+        if (valeurs["champs"] or valeurs.get("sous")) and all(e["valeurs"] != valeurs for e in entree["exemples"]):
+            entree["exemples"].append(dict(titre=" ".join(arguments), valeurs=valeurs))
 
 
 def apercu(texte: str, racine: Path) -> str:
@@ -324,7 +342,7 @@ def apercu(texte: str, racine: Path) -> str:
     for m in re.finditer(motif, texte):
         source = (m[1] or m[2]).split("?raw")[0]
         if re.search(r"badge|shields\.io|logo|icon|banner|star-history|contrib|sponsor|trendshift|\.svg|"
-                     r"buymeacoffee|ko-fi|colab|vercel\.(com|app)|discord", source, re.I):
+                     r"matrix|install|architect|approach|diagram|pipeline|overview|framework|workflow|wechat|qrcode|buymeacoffee|bmc-|button|favicon|ko-fi|colab|vercel\.(com|app)|discord", source, re.I):
             continue
         if source.startswith("https://"):
             source = re.sub(r"^https://github\.com/([^/]+/[^/]+)/(?:blob|raw)/", r"https://raw.githubusercontent.com/\1/", source)
@@ -333,6 +351,24 @@ def apercu(texte: str, racine: Path) -> str:
         elif _interne(source) and (racine / source).is_file() and re.search(r"\.(png|jpe?g|gif|webp)$", source, re.I):
             return Path(source).as_posix()
     return ""
+
+
+def apercu_distant(texte: str, depot_: str) -> str:
+    """Comme apercu(), pour un dépôt pas encore téléchargé."""
+    absolu = re.sub(r"(!\[[^\]]*\]\(\s*<?|<img[^>]+src=[\"'])(?!https?:)\.?/?([^)\s>\"']+)",
+                    rf"\g<1>https://raw.githubusercontent.com/{depot_}/HEAD/\2", texte)
+    return apercu(absolu, Path("/inexistant"))
+
+
+def description_github(depot_: str) -> str:
+    """La phrase « About » de la page GitHub."""
+    from .outils import ErreurJuice, telecharger
+
+    try:
+        infos = json.loads(telecharger(f"https://api.github.com/repos/{depot_}"))
+        return str(infos.get("description") or "")[:200]
+    except (ErreurJuice, ValueError, AttributeError):
+        return ""
 
 
 def depot(texte: str, nom: str) -> str:

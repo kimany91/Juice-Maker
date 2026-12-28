@@ -28,6 +28,11 @@ from .outils import APPS, CACHE, EXE, WINDOWS, ErreurJuice
 
 NOMBRE_COULEURS = 8
 SONDE = Path(__file__).with_name("sonde.py")
+GREFFON = Path(__file__).with_name("greffon")
+
+# Certains projets calculent leur version avec git, absent d'un zip : on leur en donne une.
+SANS_GIT = dict(SETUPTOOLS_SCM_PRETEND_VERSION="1.0.0", POETRY_DYNAMIC_VERSIONING_BYPASS="1.0.0",
+                PDM_BUILD_SCM_VERSION="1.0.0", PBR_VERSION="1.0.0")
 
 
 class Annulee(Exception):
@@ -222,21 +227,6 @@ def decompresser(archive: Path, destination: Path) -> str:
 ORDRE_PYTHON = ["3.11", "3.10", "3.12", "3.9"]
 
 
-def installer_runtime_msvc(app: App) -> None:
-    """Fournit les DLL Microsoft Visual C++ aux PC neufs qui ne les ont pas (PyTorch, OpenCV… en dépendent)."""
-    systeme = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
-    base = Path(app.commande(app.python, "-c", "import sys; print(sys.base_prefix)", dossier=app.dossier)[1])
-    if (systeme / "msvcp140.dll").exists() or (base / "msvcp140.dll").exists():
-        return
-    provisoire = app.dossier / "msvc"
-    app.commande(outils.uv(), "pip", "install", "--no-config", "--python", app.python, "--target", provisoire,
-                 "msvc-runtime", tolerer=True)
-    for dll in provisoire.rglob("*.dll"):
-        if not (base / dll.name).exists():
-            shutil.copy2(dll, base / dll.name)
-    outils.supprimer_dossier(provisoire)
-
-
 def creer_env(app: App, version: str) -> None:
     app.avancer(f"Préparation de Python {version}", max(app.progression, 15))
     outils.supprimer_dossier(app.env)
@@ -244,14 +234,14 @@ def creer_env(app: App, version: str) -> None:
                  "--no-config", app.env)
     # Beaucoup de vieux projets utilisent encore pkg_resources, retiré des setuptools récents.
     pip_installer(app, ["setuptools<81", "wheel", "pip"])
-    if WINDOWS:
-        installer_runtime_msvc(app)
+    outils.runtime_msvc(app.python)
 
 
-def pip_installer(app: App, arguments: list[str], tolerer=False, dossier=None) -> tuple[int, str]:
+def pip_installer(app: App, arguments: list[str], tolerer=False, dossier=None,
+                  variables=None) -> tuple[int, str]:
     return app.commande(
         outils.uv(), "pip", "install", "--no-config", "--python", app.python, *arguments,
-        tolerer=tolerer, dossier=dossier)
+        tolerer=tolerer, dossier=dossier, variables=variables)
 
 
 def nettoyer_requirements(texte: str, avec_git: bool) -> str:
@@ -310,9 +300,9 @@ def installer_python(app: App, composant: dict) -> None:
         # « pip install projet[cpu,cli] » dans le README : ces suppléments sont nécessaires.
         cible = f".[{','.join(page['extras'])}]" if page["extras"] else "."
         seul = ["--no-deps"] if composant["fichiers"] and not page["extras"] else []
-        code, sortie = pip_installer(app, ["-e", cible, *seul], True, dossier)
+        code, sortie = pip_installer(app, ["-e", cible, *seul], True, dossier, SANS_GIT)
         if code and cible != ".":
-            code, sortie = pip_installer(app, ["-e", "."], True, dossier)
+            code, sortie = pip_installer(app, ["-e", "."], True, dossier, SANS_GIT)
         commandes = [e for e in app.infos["entrees"] if e["commande"][0].startswith("{bin}")]
         if code and commandes and not composant["fichiers"]:
             raise ErreurJuice(expliquer(sortie) or "Le projet n'a pas pu être installé.")
@@ -495,7 +485,7 @@ def sonder(app: App) -> None:
         sonde = entree["sonde"]
         dossier = app.projet / app.infos["composants"][entree["composant"]]["dossier"]
         env = app.variables()
-        env["PYTHONPATH"] = str(dossier)
+        env["PYTHONPATH"] = os.pathsep.join([str(GREFFON), str(dossier)])
         resultat = app.dossier / "sonde.json"
         resultat.unlink(missing_ok=True)
         if sonde["mode"] == "aide":
@@ -527,7 +517,7 @@ def sonder(app: App) -> None:
             app.noter(f"Interface de {entree['titre']} : options lues dans le code\n{texte[-1500:]}")
     page = lecture.page_github(app.projet)
     for entree in app.infos["entrees"]:
-        lecture.adapter(entree, page)
+        lecture.adapter(entree, page, app.projet / app.infos["composants"][entree["composant"]]["dossier"])
 
 
 def installer(app: App) -> None:
@@ -537,6 +527,10 @@ def installer(app: App) -> None:
     app.enregistrer()
     debut = time.time()
     try:
+        if app.infos.get("depot"):
+            app.avancer("Lecture de la page GitHub", 6)
+            app.infos["description"] = (lecture.description_github(app.infos["depot"])
+                                        or app.infos["description"])
         if app.infos.get("langage") and app.infos.get("depot"):
             app.avancer("Recherche d'une version prête sur GitHub", 20)
             trouve = version_prete.recuperer(app.infos["depot"], app.projet, decompresser)
@@ -579,7 +573,7 @@ def installer(app: App) -> None:
     app.enregistrer()
 
 
-def importer(archive: Path, nom_fichier: str, couleurs_prises=()) -> App:
+def importer(archive: Path, nom_fichier: str, couleurs_prises=(), depot: str = "") -> App:
     """Crée une app à partir d'un zip. L'installation elle-même se fait ensuite avec installer()."""
     nom = re.sub(r"(\s*\(\d+\))?\.zip$", "", Path(nom_fichier).name, flags=re.I)
     dossier = APPS / identifiant(re.sub(r"-(main|master)$", "", nom))
@@ -587,13 +581,13 @@ def importer(archive: Path, nom_fichier: str, couleurs_prises=()) -> App:
     projet.mkdir(parents=True)
     try:
         racine = decompresser(archive, projet)
-        analyse = analyser(projet, nom if not racine or len(racine) < 3 else racine)
+        analyse = analyser(projet, nom if depot or len(racine) < 3 else racine)
     except BaseException:
         outils.supprimer_dossier(dossier)
         raise
     page = lecture.page_github(projet)
     analyse.update(lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
-                   apercu=lecture.apercu(page, projet), depot=lecture.depot(page, analyse["nom"]))
+                   apercu=lecture.apercu(page, projet), depot=depot or lecture.depot(page, analyse["nom"]))
     # La couleur la moins utilisée, pour que les cubes voisins se distinguent.
     couleur = min(range(NOMBRE_COULEURS), key=lambda c: (list(couleurs_prises).count(c), c))
     app = App(dossier, dict(analyse, etat="installation", erreur="", reglages={}, valeurs={},

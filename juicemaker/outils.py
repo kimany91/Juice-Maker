@@ -273,13 +273,68 @@ def env_de_base() -> dict[str, str]:
     return env
 
 
+_lot_windows = None
+
+
+def _lier_a_juice_maker(processus: subprocess.Popen) -> None:
+    """Windows : si Juice Maker est tué brutalement, le système arrête aussi ce qu'il a lancé."""
+    global _lot_windows
+    import ctypes
+    from ctypes import wintypes
+
+    noyau = ctypes.WinDLL("kernel32", use_last_error=True)
+    noyau.CreateJobObjectW.restype = wintypes.HANDLE
+    noyau.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    noyau.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    noyau.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    if _lot_windows is None:
+        class Limites(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+            _fields_ = [("temps", ctypes.c_int64 * 2), ("drapeaux", wintypes.DWORD), ("tailles", ctypes.c_size_t * 2),
+                        ("actifs", wintypes.DWORD), ("affinite", ctypes.c_size_t), ("priorites", wintypes.DWORD * 2),
+                        ("compteurs", ctypes.c_uint64 * 6), ("memoire", ctypes.c_size_t * 4)]
+
+        _lot_windows = noyau.CreateJobObjectW(None, None)
+        limites = Limites(drapeaux=0x2000)  # KILL_ON_JOB_CLOSE
+        noyau.SetInformationJobObject(_lot_windows, 9, ctypes.byref(limites), ctypes.sizeof(limites))
+    noyau.AssignProcessToJobObject(_lot_windows, int(processus._handle))  # type: ignore[attr-defined]
+
+
 def demarrer(commande: list[str], **options) -> subprocess.Popen:
     """Lance un processus sans fenêtre noire, dans son propre groupe pour pouvoir tout arrêter."""
     if WINDOWS:
         options["creationflags"] = SANS_CONSOLE | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         options["start_new_session"] = True
-    return subprocess.Popen(commande, **options)
+    processus = subprocess.Popen(commande, **options)
+    if WINDOWS:
+        _lier_a_juice_maker(processus)
+    return processus
+
+
+def runtime_msvc(python: Path) -> None:
+    """Fournit les DLL Microsoft Visual C++ aux PC neufs qui ne les ont pas.
+
+    PyTorch, OpenCV, les moteurs d'IA et de traduction en dépendent. On les place à côté du Python
+    portable, là où tous ses modules les trouvent.
+    """
+    if not WINDOWS or (dll_systeme() / "msvcp140.dll").exists():
+        return
+    options = dict(capture_output=True, env=env_de_base(), stdin=subprocess.DEVNULL, creationflags=SANS_CONSOLE)
+    base = Path(subprocess.run([str(python), "-c", "import sys; print(sys.base_prefix)"], text=True, **options).stdout.strip())
+    if (base / "msvcp140.dll").exists():
+        return
+    provisoire = CACHE / "msvc"
+    supprimer_dossier(provisoire)
+    subprocess.run([uv(), "pip", "install", "--no-config", "--python", str(python), "--target", str(provisoire),
+                    "msvc-runtime"], **options)
+    for dll in provisoire.rglob("*.dll"):
+        if not (base / dll.name).exists():
+            shutil.copy2(dll, base / dll.name)
+    supprimer_dossier(provisoire)
+
+
+def dll_systeme() -> Path:
+    return Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 
 
 def tuer(processus: subprocess.Popen) -> None:

@@ -1,0 +1,87 @@
+name: Setup Windows
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  construire:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyinstaller==6.16.0 pywebview==6.2.1
+      - run: pyinstaller --noconfirm installeur/JuiceMaker.spec
+      - name: Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.4.3 -y --no-progress }
+          & $iscc installeur\JuiceMaker.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JuiceMaker-Setup
+          path: sortie/JuiceMaker-Setup.exe
+          if-no-files-found: error
+
+  tester-le-code:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tests/test_lecture.py
+      - run: python tests/test_recherche.py
+      - run: python tests/test_complet.py
+        env:
+          JUICE_TEST_RELEASE: "1"
+
+  # Installe Juice Maker comme le ferait un utilisateur, puis s'en sert.
+  tester-le-setup:
+    needs: construire
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: JuiceMaker-Setup
+      - name: Installer
+        shell: pwsh
+        run: |
+          $p = Start-Process .\JuiceMaker-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /LOG=setup.log" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content setup.log -Tail 40; exit 1 }
+          $exe = "$env:LOCALAPPDATA\Programs\Juice Maker\JuiceMaker.exe"
+          if (-not (Test-Path $exe)) { exit 1 }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Juice Maker.lnk")) { throw "pas de raccourci" }
+          "JUICE_EXE=$exe" >> $env:GITHUB_ENV
+      - run: pip install playwright pillow
+      - run: python tests/test_fenetre.py
+      - run: python tests/test_complet.py
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures
+          path: captures
+      - name: Désinstaller
+        shell: pwsh
+        run: |
+          $dossier = "$env:LOCALAPPDATA\Programs\Juice Maker"
+          Start-Process "$dossier\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
+          if (Test-Path "$dossier\JuiceMaker.exe") { throw "Juice Maker est toujours là" }

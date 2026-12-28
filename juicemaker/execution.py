@@ -16,7 +16,7 @@ from pathlib import Path
 from . import outils
 from .formulaires import arguments
 from .ia_locale import ia
-from .installation import App
+from .installation import GREFFON, App
 from .outils import EXE, ErreurJuice
 
 ANSI = re.compile(r"\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][A-Z0-9])")
@@ -24,7 +24,6 @@ URL_LOCALE = re.compile(
     r"(https?)://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)"
     r":(\d{2,5})(/[^\s\"'<>)\]]*)?")
 LIGNES_MAX = 4000
-GREFFON = Path(__file__).with_name("greffon")
 IGNORES = {".git", "node_modules", "__pycache__", "site-packages", ".venv", "venv", ".next", ".ipynb_checkpoints"}
 
 
@@ -92,7 +91,7 @@ class Execution:
         self.port = habituel if libre else outils.port_libre()
         env = app.variables()
         env["PYTHONPATH"] = os.pathsep.join(
-            str(p) for p in (self.dossier, self.dossier / "src") if p.is_dir())
+            str(p) for p in (GREFFON, self.dossier, self.dossier / "src") if p.is_dir())
         if entree["genre"] == "web":
             env.update(PORT=str(self.port), GRADIO_SERVER_PORT=str(self.port), HOST="127.0.0.1")
             if composant["type"] == "python":
@@ -105,7 +104,6 @@ class Execution:
             for champ in app.infos["env"]:  # DEEPSEEK_API_KEY, OPENROUTER_API_KEY… : même traitement
                 if champ["cle"].endswith("API_KEY") and not env.get(champ["cle"]):
                     env[champ["cle"]] = "juice-maker"
-            env["PYTHONPATH"] = os.pathsep.join([str(GREFFON), env["PYTHONPATH"]])
         self._valeurs = valeurs
         commande = self._commande(entree, valeurs)
         self.avant = None

@@ -7,6 +7,7 @@ history.replaceState(null, "", "/");
 const $ = (id) => document.getElementById(id);
 const racineApp = $("app");
 let native = false;
+let preferences = {};
 let ouverte = null; // { id, detail, entree, lignes, depuis, ... } : l'app affichée
 const cadres = new Map(); // les pages intégrées restent en vie quand on revient à l'accueil
 
@@ -103,15 +104,9 @@ const signatures = new Map();
 function dessinerAccueil(apps) {
   const grille = $("grille");
   $("vide").hidden = apps.length > 0;
-  $("ajouter").hidden = grille.hidden = apps.length === 0;
   const presents = new Set(apps.map((a) => a.id));
   for (const el of [...grille.children]) {
     if (el.dataset.id && !presents.has(el.dataset.id)) { el.remove(); signatures.delete(el.dataset.id); }
-  }
-  if (!$("cube-ajout")) {
-    grille.append(h("button", { class: "cube cube-ajout", id: "cube-ajout", onclick: () => $("fichier-zip").click() },
-      h("span", { class: "boite", "aria-hidden": "true" }, h("span", { class: "face avant" }, "+")),
-      h("span", { class: "nom" }, "Ajouter un projet"), h("span", { class: "statut" }, "Dépose un zip GitHub")));
   }
   for (const app of apps) {
     let el = [...grille.children].find((e) => e.dataset.id === app.id);
@@ -119,7 +114,7 @@ function dessinerAccueil(apps) {
     if (!el) {
       el = h("button", { onclick: () => ouvrir(app.id) });
       el.dataset.id = app.id;
-      grille.insertBefore(el, $("cube-ajout"));
+      grille.append(el);
     }
     // On ne redessine le cube que s'il change, pour ne pas interrompre l'animation du liquide.
     if (signatures.get(app.id) !== signature) {
@@ -138,7 +133,9 @@ function dessinerAccueil(apps) {
 async function actualiserAccueil() {
   const donnees = await api("apps");
   native = donnees.native;
+  preferences = donnees.preferences;
   dessinerAccueil(donnees.apps);
+  actualiserFiches(donnees.apps);
   return donnees.apps;
 }
 
@@ -147,6 +144,7 @@ async function actualiserAccueil() {
 const envoyerZips = action(async (fichiers) => {
   const zips = [...fichiers].filter((f) => /\.zip$/i.test(f.name));
   if (!zips.length) throw new Error("Il me faut un fichier .zip (bouton Code, puis Download ZIP sur GitHub).");
+  fermerRecherche();
   allerAccueil();
   for (const zip of zips) {
     avis(`J'ouvre ${zip.name}…`);
@@ -155,7 +153,7 @@ const envoyerZips = action(async (fichiers) => {
   }
 });
 
-$("ajouter").onclick = $("depot").onclick = () => $("fichier-zip").click();
+$("ajouter").onclick = () => $("fichier-zip").click();
 $("fichier-zip").onchange = (e) => { envoyerZips(e.target.files); e.target.value = ""; };
 
 const contientFichiers = (e) => e.dataTransfer?.types.includes("Files");
@@ -172,6 +170,237 @@ addEventListener("drop", (e) => {
   if (!surChamp(e)) envoyerZips(e.dataTransfer.files);
 });
 
+// ------------------------------------------------------------------ recherche sur GitHub
+
+const THEMES = ["Créer des images", "Retoucher des photos", "Monter une vidéo", "Télécharger des vidéos", "Changer ma voix",
+  "Sous-titres", "Musique", "Discuter avec une IA", "PDF", "Jeux", "Prendre des notes", "Nettoyer mon PC", "3D"];
+$("themes").append(...THEMES.map((t) => h("button", { type: "button", onclick: () => { $("requete").value = t; chercher(); } }, t)));
+
+let quete = null; // { texte, tri, page, fiches, numero }
+let numeroQuete = 0;
+const envois = new Map(); // dépôt -> app en cours d'installation
+
+function fermerRecherche() {
+  quete = null;
+  $("requete").value = "";
+  $("resultats").hidden = true;
+  $("mes-apps").hidden = false;
+}
+$("logo").onclick = fermerRecherche;
+$("recherche").onsubmit = (e) => { e.preventDefault(); chercher(); };
+$("requete").oninput = () => { if (!$("requete").value) fermerRecherche(); };
+
+const nombre = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(".", ",").replace(",0", "")} k` : String(n));
+
+async function chercher(tri = quete?.tri || "", page = 1) {
+  const texte = $("requete").value.trim();
+  if (!texte) return fermerRecherche();
+  const numero = ++numeroQuete;
+  const zone = $("resultats");
+  zone.hidden = false;
+  $("mes-apps").hidden = true;
+  if (page === 1) {
+    quete = { texte, tri, page, fiches: [], suite: false };
+    zone.replaceChildren(h("div", { class: "attente", role: "status" }, "Je parcours GitHub et je lis la page des projets les plus prometteurs…"));
+  }
+  let r;
+  try {
+    r = await api(`chercher?q=${encodeURIComponent(texte)}&tri=${tri}&page=${page}`);
+  } catch (e) {
+    if (numero !== numeroQuete) return;
+    const delai = Number(e.message.match(/dans (\d+) s/)?.[1]);
+    zone.replaceChildren(h("div", { class: "attente", role: "alert" }, e.message,
+      h("button", { class: "bouton", onclick: () => chercher(tri) }, "Réessayer")));
+    if (delai && delai <= 60) setTimeout(() => { if (numero === numeroQuete) chercher(tri); }, delai * 1000);
+    return;
+  }
+  if (numero !== numeroQuete) return;
+  const deja = new Set(quete.fiches.map((f) => f.depot));
+  const nouvelles = r.resultats.filter((f) => !deja.has(f.depot));
+  quete.fiches.push(...nouvelles);
+  Object.assign(quete, { page, suite: r.suite, compris: r.compris });
+  await traduireFiches(nouvelles, numero);
+}
+
+/** Affiche tout de suite, puis remplace les descriptions quand la traduction est prête. */
+async function traduireFiches(fiches, numero) {
+  dessinerResultats();
+  if (!preferences.francais) return;
+  try {
+    // Le nom du projet ne se traduit pas.
+    const textes = await enFrancais(fiches.map((f) => f.description.replaceAll(new RegExp(`(?<!\\w)${f.nom.replace(/\W/g, "\\$&")}(?!\\w)`, "gi"), "{1}")));
+    fiches.forEach((f, i) => { f.francais = textes[i].replaceAll("{1}", f.nom); });
+  } catch (e) { avis(e.message); }
+  if (numero === numeroQuete && quete) dessinerResultats();
+}
+
+function dessinerResultats() {
+  const { fiches, tri, suite, page, texte } = quete;
+  const options = [["", "Les plus adaptés"], ["etoiles", "Les plus populaires"], ["recents", "Les plus récents"]];
+  $("resultats").replaceChildren(
+    h("div", { class: "resume" },
+      h("h2", {}, fiches.length ? `${fiches.length} programmes pour « ${texte} »` : `Rien trouvé pour « ${texte} »`),
+      h("label", { class: "interrupteur" }, h("input", { type: "checkbox", checked: !!preferences.francais, onchange: action(async (e) => {
+        preferences.francais = e.target.checked;
+        await api("preferences", { francais: preferences.francais });
+        await traduireFiches(quete.fiches.filter((f) => !f.francais), numeroQuete);
+      }) }), "En français"),
+      h("select", { "aria-label": "Trier", onchange: (e) => chercher(e.target.value) },
+        options.map(([v, t]) => h("option", { value: v, selected: v === tri }, t))),
+      h("button", { class: "bouton", onclick: fermerRecherche }, "Mes apps")),
+    fiches.length ? h("div", { class: "fiches" }, fiches.map(fiche))
+      : h("div", { class: "attente" }, "Essaie avec d'autres mots, ou plus simplement : « musique », « photo », « jeu d'échecs »…"),
+    suite ? h("div", { class: "actions" }, h("button", { class: "bouton", onclick: (e) => {
+      e.target.disabled = true; e.target.textContent = "Je cherche…"; chercher(tri, page + 1);
+    } }, "Chercher plus loin")) : "");
+  actualiserAccueil().catch(() => {});
+}
+
+const couleurDepot = (depot) => [...depot].reduce((s, c) => s + c.charCodeAt(0), 0) % 8;
+
+function fiche(f) {
+  const vide = h("span", {}, initiales(f.nom.replace(/[-_]/g, " ")));
+  const vue = h("button", { class: "vue", "aria-label": `Voir la page de ${f.nom}`, onclick: () => pageDepot(f) },
+    f.apercu ? h("img", { src: f.apercu, alt: "", loading: "lazy", onerror: (e) => e.target.replaceWith(vide) }) : vide);
+  const bouton = h("button", { class: "bouton jus" });
+  bouton.dataset.depot = f.depot;
+  bouton.onclick = () => actionDepot(f);
+  etatBouton(bouton, f.app ? { id: f.app, etat: "prete" } : envois.get(f.depot));
+  return h("article", { class: `fiche jus-${couleurDepot(f.depot)}` }, vue,
+    h("div", { class: "texte" }, h("h3", {}, f.nom),
+      h("div", { class: "infos" }, `${f.auteur} · ${nombre(f.etoiles)} étoiles${f.langage ? " · " + f.langage : ""}`),
+      h("p", { title: f.description }, (preferences.francais && f.francais) || f.description),
+      h("div", { class: "bas" }, bouton, h("button", { class: "lien", onclick: () => pageDepot(f) }, "Voir la page"))));
+}
+
+function etatBouton(bouton, app) {
+  const installation = app?.etat === "installation";
+  bouton.classList.toggle("avance", installation);
+  bouton.style.setProperty("--part", app?.progression || 0);
+  bouton.textContent = !app ? "Installer" : installation ? `Installation ${Math.round(app.progression || 0)} %`
+    : app.etat === "echec" ? "Voir le problème" : "Ouvrir";
+}
+
+function actualiserFiches(apps) {
+  if (!quete) return;
+  const parId = new Map(apps.map((a) => [a.id, a]));
+  for (const bouton of document.querySelectorAll("[data-depot]")) {
+    const f = quete.fiches.find((x) => x.depot === bouton.dataset.depot);
+    const id = envois.get(bouton.dataset.depot)?.id || f?.app;
+    if (id) etatBouton(bouton, parId.get(id));
+  }
+}
+
+const actionDepot = action(async (f) => {
+  const connue = envois.get(f.depot)?.id || f.app;
+  if (connue) { $("dialogue").close(); return ouvrir(connue); }
+  if (envois.has(f.depot)) return;
+  envois.set(f.depot, { etat: "installation", progression: 0 });
+  document.querySelectorAll(`[data-depot="${CSS.escape(f.depot)}"]`).forEach((b) => etatBouton(b, envois.get(f.depot)));
+  try {
+    const app = await api("installer", { depot: f.depot });
+    envois.set(f.depot, app);
+    if (preferences.francais) await api(urlApp(app.id, "langue"), { actif: true });
+  } catch (e) {
+    envois.delete(f.depot);
+    dessinerResultats();
+    throw e;
+  }
+});
+
+const pageDepot = action(async (f) => {
+  const { texte } = await api("page?depot=" + encodeURIComponent(f.depot));
+  const bouton = h("button", { class: "bouton jus" });
+  bouton.dataset.depot = f.depot;
+  bouton.onclick = () => actionDepot(f);
+  etatBouton(bouton, f.app ? { id: f.app, etat: "prete" } : envois.get(f.depot));
+  const page = markdown(texte || "Ce projet n'a pas de page de présentation.", { distant: f.depot });
+  const d = dialogue(`lecture jus-${couleurDepot(f.depot)}`, f.nom,
+    h("div", { class: "actions haut" }, bouton, h("button", { class: "bouton", onclick: () => window.open(`https://github.com/${f.depot}`, "_blank") }, "Ouvrir sur GitHub"),
+      h("button", { class: "bouton", onclick: () => d.close() }, "Fermer")), page);
+  d.scrollTop = 0;
+  if (preferences.francais) await traduireBlocs(page);
+});
+
+// ------------------------------------------------------------------ traduction en français
+
+/** Traduit une liste de textes. La première fois, le traducteur s'installe : on tient au courant. */
+async function enFrancais(textes) {
+  if (!textes.some((t) => t && t.trim())) return textes;
+  let guet = null;
+  const { installe } = await api("traducteur");
+  if (!installe) {
+    avis("J'installe le traducteur, une seule fois (environ 300 Mo)…");
+    guet = setInterval(() => avis("Le traducteur s'installe toujours…"), 20000);
+  }
+  try { return (await api("traduire", { textes })).textes; } finally { clearInterval(guet); }
+}
+
+/** Traduit un document déjà affiché. Le code et les liens restent en place au milieu des phrases. */
+async function traduireBlocs(racine) {
+  const blocs = [...racine.querySelectorAll("p, li, h3, h4, strong, a")].filter((b) => b.textContent.trim());
+  const textes = blocs.map((b) => [...b.childNodes].map((n, i) => (n.nodeType === 3 ? n.data : `{${i + 1}}`)).join(""));
+  const traduits = await enFrancais(textes);
+  blocs.forEach((b, i) => {
+    if (traduits[i] === textes[i]) return;
+    const enfants = [...b.childNodes];
+    b.replaceChildren(...traduits[i].split(/(\{\d+\})/).map((m) => {
+      const n = m.match(/^\{(\d+)\}$/);
+      return n && enfants[n[1] - 1] ? enfants[n[1] - 1] : m;
+    }));
+  });
+}
+
+/** Traduit les libellés et les explications du formulaire d'une app. */
+async function traduireDetail(detail) {
+  const cibles = [[detail, "description"]];
+  const visiter = (f) => {
+    for (const c of f?.champs || []) cibles.push([c, "libelle"], [c, "aide"]);
+    for (const s of f?.sous || []) { cibles.push([s, "aide"]); visiter(s); }
+  };
+  detail.entrees.forEach((e) => visiter(e.formulaire));
+  const textes = await enFrancais(cibles.map(([o, k]) => o[k] || ""));
+  cibles.forEach(([o, k], i) => { o[k] = textes[i]; });
+}
+
+const cadreDe = (source) => [...cadres.values()].find((c) => c.el.contentWindow === source);
+
+/** Les pages des apps demandent leurs traductions par message (voir traduire-page.js). */
+addEventListener("message", action(async (e) => {
+  const cadre = cadreDe(e.source);
+  if (!cadre || !e.data?.juice) return;
+  if (e.data.juice === "pret") {
+    cadre.traduisible = true;
+    if (cadre.francais) e.source.postMessage({ juice: "langue", actif: true }, "*");
+  } else if (e.data.juice === "traduire" && cadre.francais && Array.isArray(e.data.textes)) {
+    const textes = await enFrancais(e.data.textes.slice(0, 200).map((t) => String(t).slice(0, 6000)));
+    e.source.postMessage({ juice: "traduit", id: e.data.id, textes }, "*");
+  }
+}));
+
+const basculerLangue = action(async (e) => {
+  const { id, detail, entree } = ouverte;
+  const actif = !detail.francais;
+  e.target.disabled = true;
+  e.target.textContent = "Je traduis…";
+  try {
+    if (actif) await enFrancais(["Hello world"]); // installe le traducteur si besoin
+    await api(urlApp(id, "langue"), { actif });
+  } catch (erreur) { e.target.disabled = false; e.target.textContent = "Traduire en français"; throw erreur; }
+  if (ouverte?.id !== id) return;
+  const page = cadres.get(cleCadre(id, entree?.id));
+  if (page && !$("cadres").hidden) {
+    // La page de l'app reste ouverte, on change seulement sa langue.
+    detail.francais = page.francais = actif;
+    page.el.contentWindow.postMessage({ juice: "langue", actif }, "*");
+    e.target.disabled = false;
+    e.target.textContent = actif ? "Version originale" : "Traduire en français";
+    if (actif && !page.traduisible) avis("Cette page ne peut pas être traduite dans cette fenêtre.");
+    return;
+  }
+  await ouvrir(id, entree?.id);
+});
+
 // ------------------------------------------------------------------ navigation
 
 function allerAccueil() {
@@ -182,11 +411,13 @@ function allerAccueil() {
   action(actualiserAccueil)();
 }
 
-const ouvrir = action(async (id) => {
+const ouvrir = action(async (id, idEntree) => {
   const detail = await api(urlApp(id));
+  if (detail.francais && detail.etat === "prete") await traduireDetail(detail).catch((e) => avis(e.message));
   ouverte = { id, detail, entree: detail.entrees[0] || null, journal: false };
   const active = detail.entrees.find((e) => detail.actives.includes(e.id));
   if (active) ouverte.entree = active;
+  if (idEntree) ouverte.entree = detail.entrees.find((e) => e.id === idEntree) || ouverte.entree;
   $("accueil").hidden = true;
   racineApp.hidden = false;
   racineApp.className = `ecran jus-${detail.couleur}`;
@@ -227,6 +458,7 @@ function barre() {
     h("button", { class: "bouton retour", onclick: allerAccueil }, "← Mes apps"),
     h("span", { class: "pastille", "aria-hidden": "true" }), h("h2", {}, detail.nom), onglets,
     h("span", { class: "espace" }), h("span", { id: "outils-entree", class: "actions", style: { margin: "0", "flex-wrap": "nowrap" } }),
+    prete && h("button", { class: "bouton", onclick: basculerLangue }, detail.francais ? "Version originale" : "Traduire en français"),
     h("div", { class: "menu" }, boutonMenu, menu));
 }
 addEventListener("click", () => { const m = document.querySelector(".menu > div"); if (m) m.hidden = true; });
@@ -324,7 +556,8 @@ function champsEnv(env, valeurs) {
 }
 
 /** Image de la page GitHub : fichier du projet ou adresse https. */
-const srcImage = (detail, source) => (source.startsWith("https://") ? source : lienFichier(detail.id, source));
+const srcImage = (detail, source) => (source.startsWith("https://") ? source
+  : detail.distant ? `https://raw.githubusercontent.com/${detail.distant}/HEAD/${source.replace(/^\.?\//, "")}` : lienFichier(detail.id, source));
 
 const valeursEnv = (env) => Object.fromEntries(env.map((c) => [c.cle, c.valeur || ""]));
 
@@ -364,6 +597,7 @@ const modeEmploi = action(async () => {
     h("p", { class: "note" }, "Écrit par l'auteur du projet. Les commandes d'installation sont déjà faites, tu peux les ignorer."),
     markdown(texte, ouverte.detail), h("div", { class: "actions" }, h("button", { class: "bouton", onclick: () => d.close() }, "Fermer")));
   d.scrollTop = 0;
+  if (ouverte.detail.francais) await traduireBlocs(d.querySelector(".md"));
 });
 
 /** Rendu Markdown minimal. Tout passe par des nœuds texte : le README ne peut rien injecter. */
@@ -472,7 +706,7 @@ function vueOptions(corps) {
   $("cadres").hidden = true;
   outilsEntree();
   ouverte.suivi = null;
-  const valeurs = structuredClone(detail.valeurs[entree.id] || {});
+  const valeurs = structuredClone(detail.valeurs[entree.id] || depart(entree));
   corps.replaceChildren(h("form", { style: { "max-width": "620px", margin: "0 auto", padding: "36px 32px" }, onsubmit: (e) => {
     e.preventDefault();
     action(() => demarrerProgramme(corps, valeurs))();
@@ -555,6 +789,8 @@ function montrerCadre(cle, url) {
     cadres.set(cle, cadre);
     $("cadres").append(cadre.el);
   }
+  cadre.francais = !!ouverte.detail.francais;
+  if (cadre.traduisible) cadre.el.contentWindow.postMessage({ juice: "langue", actif: cadre.francais }, "*");
   for (const [c, { el }] of cadres) el.hidden = c !== cle;
   $("cadres").hidden = false;
 }
@@ -661,7 +897,7 @@ function vueFormulaire(corps) {
   const { id, entree, detail } = ouverte;
   const session = ouverte;
   const f = entree.formulaire || { champs: [], sous: [] };
-  const valeurs = structuredClone(detail.valeurs[entree.id] || {});
+  const valeurs = structuredClone(detail.valeurs[entree.id] || depart(entree));
   const pre = h("pre", { class: "console" });
   const titre = h("h3", {}, "Résultat"), chrono = h("span", { style: { color: "var(--discret)" } });
   const arret = h("button", { class: "bouton", hidden: true, onclick: arreter }, "Arrêter");

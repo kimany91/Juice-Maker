@@ -303,7 +303,7 @@ def description_du_readme(texte: str) -> str:
             continue
         bloc = re.sub(r"^.*\n[-=]{3,}\s*$", "", bloc, flags=re.M)  # titres soulignés
         bloc = re.sub(r"!\[[^\]]*\](\([^)]*\)|\[[^\]]*\])", "", bloc)
-        lien = r"\[+([^\]]*)\]+(\([^)]*\)|\[[^\]]*\])"
+        lien = r"\[+([^\[\]]*)\]+(\([^)]*\)|\[[^\]]*\])"
         hors_liens = re.sub(r"<a\b.*?</a>|<[^>]+>|https?://\S+|\W", "", re.sub(lien, "", bloc), flags=re.S)
         if len(hors_liens) < 25:
             continue  # barre de badges ou de liens

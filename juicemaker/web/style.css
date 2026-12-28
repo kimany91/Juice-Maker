@@ -1,5 +1,6 @@
 @font-face { font-family: "Bricolage"; src: url(/polices/bricolage.woff2) format("woff2"); font-weight: 200 800; }
 
+html { --part: 0; }
 :root {
   color-scheme: light dark;
   --fond: #f3f6f0; --surface: #ffffff; --creux: #e8eee4; --encre: #16241b; --discret: #55655a;
@@ -58,13 +59,39 @@ button { cursor: pointer; }
   padding: 44px 40px 48px; align-content: start; flex: 1; }
 .pied { display: flex; justify-content: space-between; gap: 24px; padding: 14px 40px 18px; color: var(--discret); font-size: 13px; }
 .pied span:first-child { max-width: 75ch; }
-#vide { flex: 1; display: grid; place-content: center; justify-items: center; gap: 20px; padding: 24px; }
-.depot { display: grid; justify-items: center; gap: 6px; max-width: 520px; padding: 48px 56px; background: none;
-  border: 2px dashed var(--trait); border-radius: 12px; color: var(--discret); }
-.depot:hover { border-color: var(--jus); }
-.depot strong { font: 700 23px/1.2 var(--titre); color: var(--encre); margin-top: 12px; }
-.depot-cube { width: 96px; height: 96px; background: url(/icone.svg) center/contain no-repeat; }
-.astuce { color: var(--discret); margin: 0; }
+.entete h1 button { display: flex; align-items: center; gap: 12px; border: 0; background: none; padding: 0; font: inherit; letter-spacing: inherit; }
+.recherche { padding: 18px 40px 0; max-width: 940px; }
+.recherche label { font: 700 23px/1.2 var(--titre); display: block; margin-bottom: 12px; }
+.recherche .ligne { display: flex; gap: 10px; }
+.recherche input { flex: 1; min-width: 0; font-size: 17px; padding: 13px 18px; border: 2px solid var(--trait); border-radius: 10px; background: var(--surface); }
+.recherche input:focus { outline: none; border-color: var(--jus); }
+.recherche input::placeholder { color: var(--discret); }
+.recherche .bouton { font-size: 16px; padding: 0 26px; border-radius: 10px; }
+.themes { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 12px; }
+.themes button { border: 0; background: none; padding: 4px 0; color: var(--discret); text-decoration: underline; text-decoration-color: var(--trait); text-underline-offset: 4px; }
+.themes button:hover { color: var(--encre); text-decoration-color: var(--jus); text-decoration-thickness: 2px; }
+#mes-apps { flex: 1; }
+.vide { padding: 48px 40px 0; margin: 0; color: var(--discret); max-width: 70ch; }
+
+#resultats { flex: 1; padding: 26px 40px 40px; }
+.resume { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-bottom: 20px; }
+.resume h2 { font-size: 20px; margin-right: auto; }
+.resume select { padding: 7px 10px; border: 1px solid var(--trait); border-radius: 8px; background: var(--surface); }
+.resume .interrupteur { grid-template-columns: 42px auto; font-weight: 400; }
+.fiches { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px; }
+.fiche { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--trait); border-radius: 12px; overflow: hidden; min-width: 0; }
+.fiche .vue { height: 158px; background: color-mix(in srgb, var(--clair) 30%, var(--surface)); display: grid; place-items: center; border: 0; padding: 0; width: 100%; overflow: hidden; }
+.fiche .vue img { width: 100%; height: 100%; object-fit: cover; object-position: top; min-height: 0; }
+.fiche .vue span { font: 750 46px/1 var(--titre); letter-spacing: -.03em; color: var(--fonce); }
+@media (prefers-color-scheme: dark) { .fiche .vue span { color: var(--clair); } }
+.fiche .texte { padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.fiche h3 { font-size: 18px; overflow-wrap: anywhere; }
+.fiche .infos { color: var(--discret); font-size: 13px; }
+.fiche .texte p { margin: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; }
+.fiche .bas { display: flex; align-items: center; gap: 12px; margin-top: auto; padding-top: 10px; }
+.fiche .bas .bouton { position: relative; overflow: hidden; min-width: 128px; }
+.fiche .bas .bouton.avance { background: linear-gradient(90deg, var(--accent) calc(var(--part) * 1%), color-mix(in srgb, var(--accent) 55%, var(--surface)) 0); opacity: 1; }
+.attente { display: grid; justify-items: center; gap: 14px; padding: 40px; color: var(--discret); text-align: center; }
 
 /* ------------------------------------------------------------------ cube : un bloc de verre rempli de jus */
 .cube { --taille: 132px; --arete: 26px; --niveau: 100; display: flex; flex-direction: column; align-items: flex-start;
@@ -105,9 +132,6 @@ button { cursor: pointer; }
 .cube .statut { color: var(--discret); font-size: 13px; line-height: 1.35; }
 .cube .statut.actif { color: var(--accent); font-weight: 650; }
 .cube .statut.a-revoir { color: var(--alerte); font-weight: 650; }
-.cube-ajout .avant { background: none; border: 2px dashed var(--trait); font: 400 52px/1 var(--titre); color: var(--discret); }
-.cube-ajout:hover .avant { border-color: var(--jus); color: var(--accent); }
-.cube-ajout .dessus, .cube-ajout .cote { display: none; }
 .geant { --taille: 200px; --arete: 38px; }
 .geant.cube { cursor: default; width: auto; }
 .geant:hover .boite { transform: none; }
@@ -213,6 +237,7 @@ dialog { border: 0; border-radius: 14px; background: var(--surface); color: var(
 dialog::backdrop { background: rgb(12 24 16 / .5); }
 dialog h2 { font-size: 23px; margin-bottom: 14px; }
 dialog .actions { justify-content: flex-end; margin-top: 22px; }
+dialog .actions.haut { position: sticky; top: -28px; margin: 0 -32px 12px; padding: 12px 32px; background: var(--surface); justify-content: flex-start; }
 dialog.lecture { width: min(860px, 94vw); }
 .nuancier { display: flex; gap: 10px; }
 .nuancier label { width: 34px; height: 34px; background: var(--jus); cursor: pointer; border-radius: 6px; }
