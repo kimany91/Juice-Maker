@@ -14,6 +14,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import socket
@@ -51,7 +52,7 @@ EXE = ".exe" if WINDOWS else ""
 VERSION_UV = "0.14.0"
 SANS_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-_verrou_outils = threading.Lock()
+_verrou_outils, _verrou_python = threading.Lock(), threading.Lock()
 
 
 class ErreurJuice(Exception):
@@ -140,6 +141,29 @@ def uv() -> str:
         local.write_bytes(binaire)
         local.chmod(0o755)
         return str(local)
+
+
+def creer_env_python(dossier: Path, version: str, executer) -> None:
+    """Crée un environnement Python isolé. executer(*commande, tolerer=…) lance une commande.
+
+    « uv venv » passe par un lien de dossier (cpython-3.11-…) que Windows refuse parfois de suivre
+    (erreur 448, RedirectionGuard). On vise donc le vrai dossier (cpython-3.11.9-…), sans ce lien.
+    """
+    def installe() -> Path | None:
+        trouves = [d / ("python.exe" if WINDOWS else "bin/python3") for d in (OUTILS / "python").glob(f"cpython-{version}.*")]
+        trouves = [p for p in trouves if p.exists()]
+        return max(trouves, key=lambda p: int(re.search(r"cpython-\d+\.\d+\.(\d+)", str(p))[1]), default=None)
+
+    with _verrou_python:
+        if not installe():
+            # Peut finir en erreur parce que le lien est refusé, alors que Python est bien là.
+            options = ["--no-registry"] if WINDOWS else []
+            executer(uv(), "python", "install", "--no-bin", "--no-config", *options, version, tolerer=True)
+        python = installe()
+        if not python:
+            executer(uv(), "python", "install", "--no-bin", "--no-config", version, tolerer=False)
+            raise ErreurJuice(f"Python {version} n'a pas pu être installé.")
+    executer(python, "-m", "venv", "--without-pip", dossier, tolerer=False)
 
 
 def node() -> tuple[Path, Path]:

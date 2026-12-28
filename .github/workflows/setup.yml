@@ -54,6 +54,27 @@ jobs:
         env:
           JUICE_TEST_RELEASE: "1"
 
+  # Le cas des vrais PC : utilisateur sans droits d'administrateur, liens de dossier refusés par Windows.
+  tester-liens-refuses:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Témoin, uv seul doit échouer avec l'erreur 448
+        shell: pwsh
+        run: |
+          pip install uv==0.14.0
+          $env:UV_PYTHON_INSTALL_DIR = "$PWD\pythons"
+          python tests/sous_protection.py temoin.txt uv venv --python 3.11 --managed-python --no-project essai
+          if (-not (Select-String -Path temoin.txt -Pattern "448")) { throw "le blocage n'est pas reproduit" }
+          exit 0
+      - run: python tests/sous_protection.py resultat.txt python tests/test_complet.py
+
   # Installe Juice Maker comme le ferait un utilisateur, puis s'en sert.
   tester-le-setup:
     needs: construire

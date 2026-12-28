@@ -237,8 +237,7 @@ ORDRE_PYTHON = ["3.11", "3.10", "3.12", "3.9"]
 def creer_env(app: App, version: str) -> None:
     app.avancer(f"Préparation de Python {version}", max(app.progression, 15))
     outils.supprimer_dossier(app.env)
-    app.commande(outils.uv(), "venv", "--python", version, "--managed-python", "--no-project",
-                 "--no-config", app.env)
+    outils.creer_env_python(app.env, version, app.commande)
     # Beaucoup de vieux projets utilisent encore pkg_resources, retiré des setuptools récents.
     pip_installer(app, ["setuptools<81", "wheel", "pip"])
     outils.runtime_msvc(app.python)

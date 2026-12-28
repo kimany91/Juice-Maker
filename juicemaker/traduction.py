@@ -104,15 +104,17 @@ class Traducteur:
             return
         DOSSIER.mkdir(parents=True, exist_ok=True)
         self.etape = "Préparation du traducteur"
-        env = outils.env_de_base()
-        for commande in (
-                ["venv", "--python", "3.12", "--managed-python", "--no-project", "--no-config", "--clear", str(DOSSIER / "env")],
-                ["pip", "install", "--no-config", "--python", str(self.python), *PAQUETS]):
-            resultat = subprocess.run([outils.uv(), *commande], env=env, capture_output=True, stdin=subprocess.DEVNULL,
+
+        def executer(*commande, tolerer=False):
+            resultat = subprocess.run([str(c) for c in commande], env=outils.env_de_base(), capture_output=True, stdin=subprocess.DEVNULL,
                                       creationflags=outils.SANS_CONSOLE, cwd=DOSSIER)
-            if resultat.returncode:
+            if resultat.returncode and not tolerer:
                 (DOSSIER / "erreur.txt").write_bytes(resultat.stderr)
                 raise ErreurJuice("Le traducteur n'a pas pu être installé. Vérifie ta connexion internet puis réessaie.")
+
+        outils.supprimer_dossier(DOSSIER / "env")
+        outils.creer_env_python(DOSSIER / "env", "3.12", executer)
+        executer(outils.uv(), "pip", "install", "--no-config", "--python", self.python, *PAQUETS)
         outils.runtime_msvc(self.python)
         self.etape = "Téléchargement du traducteur (une seule fois)"
         telecharger_modeles(DOSSIER)
