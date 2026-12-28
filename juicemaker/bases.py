@@ -27,11 +27,18 @@ from . import outils
 from .analyse import lire_texte
 from .outils import EXE, OUTILS, WINDOWS, ErreurJuice
 
-VERSION = "18.7.0-beta.19"  # des fichiers de PostgreSQL 18.7, repris sur npm par le projet embedded-postgres
-EMPREINTES = {
-    "windows-x64": "kDpdkqevQukNc6SLj4X0C97RaDFz2OM5JhxDiDXoAv5R9+AdYZjdNED56aZPuE0z46cCTchna++RBnQph5i7gQ==",
-    "linux-x64": "AtioykrKVZ5N+LNJWnxt1GW3p7yol7/s5nfcvnIpYR6jlCk+c3hHyHgc2c4tK5yeXC/+0uS1Wt53giu22C2yOA==",
+# Les fichiers officiels de PostgreSQL, repris sur npm par le projet embedded-postgres. L'extension « vector »
+# n'existe pour Windows qu'avec la version 16 : les projets qui la demandent ont celle-là, les autres la 18.
+VERSIONS = {
+    18: ("18.7.0-beta.19", {
+        "windows-x64": "kDpdkqevQukNc6SLj4X0C97RaDFz2OM5JhxDiDXoAv5R9+AdYZjdNED56aZPuE0z46cCTchna++RBnQph5i7gQ==",
+        "linux-x64": "AtioykrKVZ5N+LNJWnxt1GW3p7yol7/s5nfcvnIpYR6jlCk+c3hHyHgc2c4tK5yeXC/+0uS1Wt53giu22C2yOA=="}),
+    16: ("16.16.0-beta.19", {
+        "windows-x64": "gZaGX69jDQLBTVfw0NjgmsJvMVSkdaS24z/jXRgfpQX4oiQ2KGIGsxEpAleCGGYC7ZxWEZcAo7yGHhE0IXGQhg==",
+        "linux-x64": "99xFwRl+/dokUUBDjUC42CKUrWU+o9iJlbk4U7/S0RJ3fN3I2g3Dmcj1SBgKllrgvFXPRboqMB+SsApm6/W9EQ=="}),
 }
+VECTOR_WINDOWS = ("https://conda.anaconda.org/conda-forge/win-64/pgvector-0.8.6-h2466b09_0.conda",
+                  "5730998991a2b7349c4253ed7881f339bd43d005949b655edc616cca8caf21dd")
 _verrou, _verrou_moteur = threading.RLock(), threading.RLock()
 _ouvertes: dict[Path, "Base"] = {}
 
@@ -39,17 +46,18 @@ _ouvertes: dict[Path, "Base"] = {}
 # --------------------------------------------------------------------------- le moteur
 
 
-def moteur() -> Path:
+def moteur(majeure: int = 18) -> Path:
     """Le dossier de PostgreSQL (bin, lib, share), téléchargé au premier besoin."""
-    dossier = OUTILS / f"postgres-{VERSION}"
+    version, empreintes = VERSIONS[majeure]
+    dossier = OUTILS / f"postgres-{version}"
     with _verrou_moteur:
         if dossier.exists():
             return dossier
         systeme = "windows-x64" if WINDOWS else f"{'darwin' if sys.platform == 'darwin' else 'linux'}-{outils._architecture()}"
-        contenu = outils.telecharger(f"https://registry.npmjs.org/@embedded-postgres/{systeme}/-/{systeme}-{VERSION}.tgz")
-        attendue = EMPREINTES.get(systeme)
+        contenu = outils.telecharger(f"https://registry.npmjs.org/@embedded-postgres/{systeme}/-/{systeme}-{version}.tgz")
+        attendue = empreintes.get(systeme)
         if not attendue:
-            fiche = json.loads(outils.telecharger(f"https://registry.npmjs.org/@embedded-postgres/{systeme}/{VERSION}"))
+            fiche = json.loads(outils.telecharger(f"https://registry.npmjs.org/@embedded-postgres/{systeme}/{version}"))
             attendue = fiche["dist"]["integrity"].removeprefix("sha512-")
         if base64.b64encode(hashlib.sha512(contenu).digest()).decode() != attendue:
             raise ErreurJuice("Le fichier de PostgreSQL téléchargé est abîmé. Réessaie.")
@@ -74,9 +82,9 @@ def moteur() -> Path:
         return dossier
 
 
-def ajouter_vector() -> None:
+def ajouter_vector(majeure: int) -> None:
     """L'extension « vector », absente du moteur, que demandent les projets d'IA."""
-    racine = moteur()
+    racine = moteur(majeure)
     with _verrou_moteur:
         partage = next(racine.glob("share/**/extension/plpgsql.control")).parent
         if (partage / "vector.control").exists():
@@ -84,17 +92,42 @@ def ajouter_vector() -> None:
         modules = next(p for p in racine.glob("lib/**/*") if p.stem == "pgcrypto").parent
 
         def ranger(nom: str) -> Path | None:
-            if "/pginstall18/" not in nom:
-                return None
             fichier = Path(nom).name
             if re.fullmatch(r"vector\.(dll|so|dylib)", fichier):
                 return modules / fichier
             return partage / fichier if re.fullmatch(r"vector(--[\w.-]+)?\.(sql|control)", fichier) else None
 
+        if WINDOWS:
+            if majeure != 16:
+                raise ErreurJuice("L'extension vector n'existe pas pour cette version de PostgreSQL.")
+            contenu = outils.telecharger(VECTOR_WINDOWS[0])
+            outils.verifier_empreinte(contenu, VECTOR_WINDOWS[1], "pgvector")
+            with zipfile.ZipFile(io.BytesIO(contenu)) as archive:
+                serre = archive.read(next(n for n in archive.namelist() if n.startswith("pkg-")))
+            with tarfile.open(fileobj=io.BytesIO(_desserrer(serre, racine / "bin/libzstd.dll"))) as archive:
+                fichiers = {m.name: archive.extractfile(m).read() for m in archive.getmembers() if m.isfile() and ranger(m.name)}
+            for nom in sorted(fichiers, key=lambda n: n.endswith(".control")):
+                ranger(nom).write_bytes(fichiers[nom])
+            return
         arm = outils._architecture() == "arm64"
-        motif = "win_amd64" if WINDOWS else f"macosx.*{'arm64' if arm else 'x86_64'}" if sys.platform == "darwin" else \
-            f"manylinux.*{'aarch64' if arm else 'x86_64'}"
-        _depuis_pypi("pixeltable-pgserver", rf"cp313-cp313-{motif}\.whl$", ranger, "0.7.2")
+        motif = f"macosx.*{'arm64' if arm else 'x86_64'}" if sys.platform == "darwin" else f"manylinux.*{'aarch64' if arm else 'x86_64'}"
+        dossier = {16: "/pginstall/", 18: "/pginstall18/"}[majeure]
+        _depuis_pypi("pixeltable-pgserver", rf"cp313-cp313-{motif}\.whl$", lambda n: ranger(n) if dossier in n else None, "0.7.2")
+
+
+def _desserrer(contenu: bytes, bibliotheque: Path) -> bytes:
+    """Décompresse du Zstandard avec la DLL livrée dans PostgreSQL : Python ne sait le faire que depuis la 3.14."""
+    import ctypes
+
+    zstd = ctypes.CDLL(str(bibliotheque))
+    zstd.ZSTD_decompress.restype = ctypes.c_size_t
+    zstd.ZSTD_decompress.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t]
+    zstd.ZSTD_isError.argtypes = [ctypes.c_size_t]
+    place = ctypes.create_string_buffer(20_000_000)
+    taille = zstd.ZSTD_decompress(place, len(place), contenu, len(contenu))
+    if zstd.ZSTD_isError(taille):
+        raise ErreurJuice("L'extension vector téléchargée est abîmée. Réessaie.")
+    return place.raw[:taille]
 
 
 def _depuis_pypi(paquet: str, motif: str, ranger, version: str = "") -> None:
@@ -161,13 +194,14 @@ class Base:
         self.port = self.utilisateurs = 0
         self.ajouts = 0  # rôles et bases créés parce que le projet les a réclamés
         self._lu = 0
+        self.majeure = 18
 
     def _pg(self, programme: str, *arguments: str) -> tuple[int, str]:
         # Une sortie dans un fichier : par un tuyau, on attendrait la fin du serveur lui-même.
         sortie = self.dossier / "base-outil.log"
         env = outils.env_de_base()
         env["LC_MESSAGES"] = "C"
-        racine = moteur()
+        racine = moteur(self.majeure)
         if not WINDOWS:
             env["LD_LIBRARY_PATH"] = str(racine / "lib")
         with open(sortie, "wb") as f:
@@ -179,6 +213,11 @@ class Base:
                 outils.tuer(processus)
                 code = 1
         return code, lire_texte(sortie)
+
+    def choisir_moteur(self, vecteurs: bool) -> None:
+        existante = lire_texte(self.donnees / "PG_VERSION").strip()  # des données ne changent pas de version
+        self.majeure = int(existante) if existante in ("16", "18") else 16 if vecteurs else 18
+        moteur(self.majeure)
 
     def demarrer(self, port_voulu: int) -> None:
         """port_voulu : celui que le projet a écrit en dur, ou 0."""
@@ -213,13 +252,14 @@ class Base:
     def _passer_en_utf8(self) -> None:
         """Créées directement en UTF-8, les bases échouent si le chemin contient un accent (C:\\Users\\Éloïse) :
         on part donc sans encodage, puis on refait les modèles dont toutes les autres sont copiées."""
+        langue = "builtin BUILTIN_LOCALE 'C.UTF-8'" if self.majeure >= 17 else "icu ICU_LOCALE 'und'"
         for nom, depuis in (("template1", "postgres"), ("postgres", "template1")):
             if requete(self.port, f"SELECT 1 FROM pg_database WHERE datname = '{nom}' AND pg_encoding_to_char(encoding) = 'UTF8'", depuis):
                 continue
             modele = "true" if nom == "template1" else "false"
             requete(self.port, f"UPDATE pg_database SET datistemplate = false WHERE datname = '{nom}'", depuis)
             requete(self.port, f"DROP DATABASE IF EXISTS {nom}", depuis)
-            requete(self.port, f"CREATE DATABASE {nom} TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' LOCALE 'C' IS_TEMPLATE {modele}", depuis)
+            requete(self.port, f"CREATE DATABASE {nom} TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER {langue} LOCALE 'C' IS_TEMPLATE {modele}", depuis)
 
     def arreter(self) -> None:
         if self.port:
@@ -270,9 +310,11 @@ def prendre(app) -> Base | None:
     besoin = app.infos.get("base")
     if not besoin:
         return None
-    moteur()  # le téléchargement peut durer : il ne doit bloquer personne d'autre
+    base = _ouvertes.setdefault(app.dossier, Base(app.dossier))
+    if not base.port:
+        base.choisir_moteur(besoin["vecteurs"])  # hors du verrou : le téléchargement ne doit bloquer personne d'autre
     with _verrou:
-        base = _ouvertes.setdefault(app.dossier, Base(app.dossier))
+        _ouvertes[app.dossier] = base
         base.demarrer(besoin["port"])
         for role, nom in besoin["bases"]:
             base.creer(role, nom)

@@ -482,7 +482,10 @@ def preparer_base(app: App) -> bases.Base | None:
     base = bases.prendre(app)
     try:
         if app.infos["base"]["vecteurs"]:
-            bases.ajouter_vector()
+            try:
+                bases.ajouter_vector(base.majeure)
+            except ErreurJuice as erreur:
+                app.noter(str(erreur))
         bases.accorder_env(app)
         bases.executer_sql(app, base, app.noter)
     except BaseException:
