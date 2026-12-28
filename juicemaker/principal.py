@@ -81,9 +81,9 @@ def activer_traduction_des_pages():
     EdgeChrome.on_webview_ready = pret
 
 
-def taille_fenetre() -> tuple[int, int]:
-    """1240 x 820, ou moins sur un petit écran (hors barre des tâches, zoom de Windows compris)."""
-    largeur, hauteur = 1240, 820
+def place_fenetre() -> dict:
+    """Fenêtre centrée de 1240 x 820, ou moins sur un petit écran (hors barre des tâches, zoom de Windows compris)."""
+    largeur, hauteur, place = 1240, 820, {}
     if WINDOWS:
         import ctypes
         from ctypes import wintypes
@@ -92,9 +92,11 @@ def taille_fenetre() -> tuple[int, int]:
         utilisateur = ctypes.windll.user32  # type: ignore[attr-defined]
         if utilisateur.SystemParametersInfoW(0x30, 0, ctypes.byref(zone), 0):
             zoom = utilisateur.GetDpiForSystem() / 96
-            largeur = min(largeur, int((zone.right - zone.left) / zoom) - 40)
-            hauteur = min(hauteur, int((zone.bottom - zone.top) / zoom) - 40)
-    return largeur, hauteur
+            libre_l, libre_h = int((zone.right - zone.left) / zoom), int((zone.bottom - zone.top) / zoom)
+            largeur, hauteur = min(largeur, libre_l - 40), min(hauteur, libre_h - 40)
+            # Position donnée ici : sans elle, Windows décale la fenêtre et elle sort des petits écrans.
+            place = dict(x=int(zone.left / zoom) + (libre_l - largeur) // 2, y=int(zone.top / zoom) + (libre_h - hauteur) // 2)
+    return dict(width=largeur, height=hauteur, min_size=(min(760, largeur), min(560, hauteur)), **place)
 
 
 def fenetre_native(atelier: serveur.Atelier, adresse: str) -> bool:
@@ -107,9 +109,7 @@ def fenetre_native(atelier: serveur.Atelier, adresse: str) -> bool:
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
     if os.environ.get("JUICE_PORT_ESSAI"):  # tests/test_fenetre.py pilote la vraie fenêtre
         webview.settings["REMOTE_DEBUGGING_PORT"] = int(os.environ["JUICE_PORT_ESSAI"])
-    largeur, hauteur = taille_fenetre()
-    fenetre = webview.create_window(TITRE, adresse, width=largeur, height=hauteur,
-                                    min_size=(min(760, largeur), min(560, hauteur)),
+    fenetre = webview.create_window(TITRE, adresse, **place_fenetre(),
                                     background_color="#F3F6F0", text_select=True)
 
     def choisir(genre: str, multiple: bool) -> list[str]:

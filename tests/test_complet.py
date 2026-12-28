@@ -165,7 +165,7 @@ class TestComplet(unittest.TestCase):
         while self.api(f"apps/{app['id']}")["etat"] == "installation" and time.time() < limite:
             time.sleep(1)
         entree = self.app(app["id"])["entrees"][0]
-        self.assertEqual((entree["titre"], entree["genre"]), ("pot", "bureau"))
+        self.assertEqual((entree["titre"], entree["genre"]), ("Pot", "bureau"))
         self.api(f"apps/{app['id']}/lancer", {"entree": entree["id"], "valeurs": {}})
         time.sleep(4)
         etat = self.api(f"apps/{app['id']}/journal?entree={urllib.parse.quote(entree['id'])}")

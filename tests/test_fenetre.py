@@ -53,6 +53,8 @@ class TestFenetre(unittest.TestCase):
         page = self.page
         page.wait_for_selector("#requete", timeout=30000)
         self.capture("1-accueil")
+        x, y, l, h, ecran_l, ecran_h = page.evaluate("[screenX, screenY, outerWidth, outerHeight, screen.availWidth, screen.availHeight]")
+        self.assertTrue(x >= 0 and y >= 0 and x + l <= ecran_l and y + h <= ecran_h, f"fenêtre hors de l'écran : {(x, y, l, h, ecran_l, ecran_h)}")
 
         adresse, jeton = page.evaluate("[location.origin, sessionStorage.getItem('jeton')]")
         zip_ = io.BytesIO()
