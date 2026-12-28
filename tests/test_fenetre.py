@@ -49,6 +49,10 @@ class TestFenetre(unittest.TestCase):
         time.sleep(0.8)
         ImageGrab.grab().save(CAPTURES / f"{nom}.png")
 
+    def tearDown(self):
+        if self.processus.poll() is None:  # le test s'est arrêté en route : on montre où
+            self.capture("0-arret")
+
     def test_parcours(self):
         page = self.page
         page.wait_for_selector("#requete", timeout=30000)

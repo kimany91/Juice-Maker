@@ -197,11 +197,12 @@ async function chercher(tri = quete?.tri || "", page = 1) {
   if (!texte) return fermerRecherche();
   const numero = ++numeroQuete;
   const zone = $("resultats");
+  const retour = () => h("button", { class: "bouton", onclick: fermerRecherche }, "Mes apps");
   zone.hidden = false;
   $("mes-apps").hidden = true;
   if (page === 1) {
     quete = { texte, tri, page, fiches: [], suite: false };
-    zone.replaceChildren(h("div", { class: "attente", role: "status" }, "Je parcours GitHub et je lis la page des projets les plus prometteurs…"));
+    zone.replaceChildren(h("div", { class: "attente", role: "status" }, "Je parcours GitHub et je lis la page des projets les plus prometteurs…", retour()));
   }
   let r;
   try {
@@ -210,7 +211,7 @@ async function chercher(tri = quete?.tri || "", page = 1) {
     if (numero !== numeroQuete) return;
     const delai = Number(e.message.match(/dans (\d+) s/)?.[1]);
     zone.replaceChildren(h("div", { class: "attente", role: "alert" }, e.message,
-      h("button", { class: "bouton", onclick: () => chercher(tri) }, "Réessayer")));
+      h("button", { class: "bouton", onclick: () => chercher(tri) }, "Réessayer"), retour()));
     if (delai && delai <= 60) setTimeout(() => { if (numero === numeroQuete) chercher(tri); }, delai * 1000);
     return;
   }
