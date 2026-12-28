@@ -9,6 +9,8 @@ installé, la racine du dépôt en développement) :
 
 from __future__ import annotations
 
+import base64
+import gzip
 import hashlib
 import io
 import json
@@ -144,26 +146,113 @@ def uv() -> str:
 
 
 def creer_env_python(dossier: Path, version: str, executer) -> None:
-    """Crée un environnement Python isolé. executer(*commande, tolerer=…) lance une commande.
+    """Crée un environnement Python isolé, et s'assure qu'il démarre. executer(*commande, tolerer=…) lance une commande.
 
     « uv venv » passe par un lien de dossier (cpython-3.11-…) que Windows refuse parfois de suivre
     (erreur 448, RedirectionGuard). On vise donc le vrai dossier (cpython-3.11.9-…), sans ce lien.
+    Un antivirus ou Windows peut aussi bloquer un des programmes : on essaie alors d'autres façons de faire.
     """
+    def par_venv(python: Path) -> None:
+        executer(python, "-m", "venv", "--without-pip", dossier, tolerer=True)
+
+    def par_uv(python: Path) -> None:  # son lanceur est un autre programme que celui de Python
+        executer(uv(), "venv", "--no-config", "--no-project", "--python", python, dossier, tolerer=True)
+
+    def par_copie(python: Path) -> None:  # sans lanceur du tout : le vrai Python, à côté de ses DLL
+        par_venv(python)
+        (dossier / "Scripts").mkdir(parents=True, exist_ok=True)
+        for fichier in [*python.parent.glob("python*.exe"), *python.parent.glob("*.dll")]:
+            shutil.copy2(fichier, dossier / "Scripts")
+        (dossier / "pyvenv.cfg").write_text(f"home = {python.parent}\ninclude-system-site-packages = false\nversion = {version}\n", encoding="utf-8")
+
+    env = dossier / ("Scripts/python.exe" if WINDOWS else "bin/python")
+    pannes: list[str] = []
+    for source, facons in ((python_uv, (par_venv, par_uv, par_copie)), (python_officiel, (par_venv, par_copie))):
+        if source is python_officiel and not WINDOWS:
+            break
+        try:
+            python = source(version, executer)
+        except (ErreurJuice, OSError) as erreur:
+            pannes.append(str(erreur))
+            continue
+        for facon in facons if WINDOWS else facons[:2]:
+            supprimer_dossier(dossier)
+            try:
+                facon(python)
+            except OSError as erreur:
+                pannes.append(str(erreur))
+                continue
+            if not (panne := panne_python(env)):
+                return
+            pannes.append(panne)
+    raise ErreurJuice(f"Python {version} n'arrive pas à démarrer sur ce PC, malgré plusieurs essais. " + (pannes[0] if pannes else ""))
+
+
+def panne_python(python: Path) -> str:
+    """Pourquoi ce Python ne démarre pas, ou "" s'il marche. On demande à uv : c'est lui qui s'en sert ensuite."""
+    if not python.exists():
+        return f"Le fichier {python.name} a disparu, peut-être retiré par l'antivirus."
+    try:
+        essai = subprocess.run([uv(), "pip", "list", "--no-config", "--no-cache", "--python", str(python)], env=env_de_base(), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=SANS_CONSOLE, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as erreur:
+        return str(erreur)
+    if not essai.returncode:
+        return ""
+    lignes = [l.strip() for l in essai.stdout.decode("utf-8", "replace").splitlines() if l.strip()]
+    return " ".join(lignes[1:] or lignes)[:500] or f"code {essai.returncode}"
+
+
+def python_uv(version: str, executer) -> Path:
+    """Le Python portable que uv télécharge."""
     def installe() -> Path | None:
         trouves = [d / ("python.exe" if WINDOWS else "bin/python3") for d in (OUTILS / "python").glob(f"cpython-{version}.*")]
         trouves = [p for p in trouves if p.exists()]
         return max(trouves, key=lambda p: int(re.search(r"cpython-\d+\.\d+\.(\d+)", str(p))[1]), default=None)
 
     with _verrou_python:
-        if not installe():
+        python = installe()
+        abime = bool(python and panne_python(python))
+        if not python or abime:
             # Peut finir en erreur parce que le lien est refusé, alors que Python est bien là.
             options = ["--no-registry"] if WINDOWS else []
-            executer(uv(), "python", "install", "--no-bin", "--no-config", *options, version, tolerer=True)
-        python = installe()
+            executer(uv(), "python", "install", "--no-bin", "--no-config", *(["--reinstall"] if abime else []), *options, version, tolerer=True)
+            python = installe()
         if not python:
             executer(uv(), "python", "install", "--no-bin", "--no-config", version, tolerer=False)
             raise ErreurJuice(f"Python {version} n'a pas pu être installé.")
-    executer(python, "-m", "venv", "--without-pip", dossier, tolerer=False)
+        return python
+
+
+def python_officiel(version: str, executer) -> Path:
+    """Le Python de python.org, signé par ses auteurs : Windows le laisse passer quand il bloque les programmes inconnus."""
+    with _verrou_python:
+        dossier = OUTILS / f"python-officiel-{version}"
+        python = dossier / "tools/python.exe"
+        if python.exists():
+            return python
+        base = "https://api.nuget.org/v3-flatcontainer/python"
+        versions = json.loads(telecharger(f"{base}/index.json"))["versions"]
+        corrections = [int(v.split(".")[2]) for v in versions if re.fullmatch(re.escape(version) + r"\.\d+", v)]
+        if not corrections:
+            raise ErreurJuice(f"Python {version} n'existe pas chez python.org.")
+        exacte = f"{version}.{max(corrections)}"
+        contenu = telecharger(f"{base}/{exacte}/python.{exacte}.nupkg")
+        fiche = json.loads(_lisible(telecharger(f"https://api.nuget.org/v3/registration5-gz-semver2/python/{exacte}.json")))
+        fiche = json.loads(_lisible(telecharger(fiche["catalogEntry"])))
+        if base64.b64encode(hashlib.new(fiche["packageHashAlgorithm"], contenu).digest()).decode() != fiche["packageHash"]:
+            raise ErreurJuice(f"Le fichier de Python {exacte} téléchargé est abîmé. Réessaie.")
+        provisoire = OUTILS / "python-provisoire"
+        supprimer_dossier(provisoire)
+        with zipfile.ZipFile(io.BytesIO(contenu)) as archive:
+            archive.extractall(chemin_long(provisoire), [n for n in archive.namelist() if n.startswith("tools/")])
+        supprimer_dossier(dossier)
+        provisoire.rename(dossier)
+        return python
+
+
+def _lisible(contenu: bytes) -> bytes:
+    return gzip.decompress(contenu) if contenu[:2] == b"\x1f\x8b" else contenu
 
 
 def node() -> tuple[Path, Path]:

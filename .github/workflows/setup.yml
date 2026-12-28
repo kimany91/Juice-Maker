@@ -51,6 +51,7 @@ jobs:
       - run: python tests/test_lecture.py
       - run: python tests/test_recherche.py
       - run: python tests/test_interface.py
+      - run: python tests/test_python.py
       - run: python tests/test_complet.py
         env:
           JUICE_TEST_RELEASE: "1"
@@ -74,6 +75,7 @@ jobs:
           python tests/sous_protection.py temoin.txt uv venv --python 3.11 --managed-python --no-project essai
           if (-not (Select-String -Path temoin.txt -Pattern "448")) { throw "le blocage n'est pas reproduit" }
           exit 0
+      - run: python tests/sous_protection.py resultat-python.txt python tests/test_python.py
       - run: python tests/sous_protection.py resultat.txt python tests/test_complet.py
 
   # Installe Juice Maker comme le ferait un utilisateur, puis s'en sert.

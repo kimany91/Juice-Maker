@@ -41,6 +41,21 @@ def decrire_collection(self, demande, contexte):
     return reponse
 M.CreateIndex, M.DescribeCollection = creer_index, decrire_collection
 
+# faiss ne sait pas ouvrir un fichier dont le chemin contient un accent sous Windows : on le fait pour lui.
+import faiss, numpy
+vers_faiss, de_faiss = faiss.write_index, faiss.read_index
+def ecrire(objet, cible, *reste):
+    if not isinstance(cible, str):
+        return vers_faiss(objet, cible, *reste)
+    with open(cible, "wb") as f:
+        f.write(faiss.serialize_index(objet, *reste).tobytes())
+def lire(source, *reste):
+    if not isinstance(source, str):
+        return de_faiss(source, *reste)
+    with open(source, "rb") as f:
+        return faiss.deserialize_index(numpy.frombuffer(f.read(), dtype="uint8"), *reste)
+faiss.write_index, faiss.read_index = ecrire, lire
+
 serveur, base, port = start_server_in_thread(sys.argv[1], "127.0.0.1", int(sys.argv[2]), 32)
 print("PRET", port, flush=True)
 sys.stdin.read()

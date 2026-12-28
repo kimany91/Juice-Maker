@@ -144,7 +144,10 @@ class App:
             raise Annulee
         if code and not tolerer:
             cause = next((l for l in lignes if re.match(r"\s*(error|erreur|fatal|ERR!|npm (ERR!|error))\b", l, re.I)), (lignes or [""])[-1]).strip()
-            raise ErreurJuice(expliquer("\n".join(lignes)) or f"Une étape de l'installation a échoué : {cause[:300] or f'code {code}'}")
+            # uv donne la vraie raison plus bas : « Caused by: … »
+            raisons = [m[1] for l in lignes if (m := re.match(r"\s*(?:caused by|cause):\s*(.+)", l, re.I))]
+            cause = " — ".join([cause[:200], *raisons[-1:]])
+            raise ErreurJuice(expliquer("\n".join(lignes)) or f"Une étape de l'installation a échoué : {cause[:500] or f'code {code}'}")
         return code, "\n".join(lignes)
 
 
@@ -161,6 +164,8 @@ EXPLICATIONS = [
      "Un antivirus ou un filtre bloque les téléchargements sécurisés. Mets son analyse HTTPS en pause, puis réessaie."),
     (r"os error 448|untrusted mount point",
      "Windows bloque l'accès à Python. Ferme Juice Maker, rouvre-le avec l'icône du bureau, puis réessaie."),
+    (r"os error 4551|Application Control policy|contrôle d.application",
+     "Le « Contrôle intelligent des applications » de Windows bloque un programme dont ce projet a besoin, parce qu'il ne le connaît pas."),
     (r"Access is denied|Accès refusé|os error 5\b|os error 32\b",
      "Windows a refusé l'accès à un fichier, souvent à cause de l'antivirus. Autorise Juice Maker, puis réessaie."),
     (r"dns error|ENOTFOUND|ETIMEDOUT|error sending request|Could not resolve host|ECONNRESET",
