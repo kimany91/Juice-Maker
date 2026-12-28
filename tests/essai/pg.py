@@ -1,37 +1,23 @@
-"""Essai temporaire : pourquoi initdb se tait-il quand on est administrateur ?"""
-import ctypes, os, subprocess, sys, tempfile, time
+"""Essai temporaire : une base sous Windows, avec un accent et une espace dans le chemin."""
+import ctypes, os, secrets, sys, tempfile, time, types
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[2]))
-os.environ["JUICE_RACINE"] = tempfile.mkdtemp(prefix="juice sans accent ")
+dossier = Path(tempfile.gettempdir()) / f"juice é {secrets.token_hex(4)}"
+dossier.mkdir()
+os.environ["JUICE_RACINE"] = str(dossier)
 from juicemaker import bases, outils
 outils.preparer_dossiers()
-racine = bases.moteur()
-print("admin", ctypes.windll.shell32.IsUserAnAdmin(), racine, flush=True)
-def essai(nom, encodage="UTF8", dll=False, lier=False, tuyau=False, **options):
-    d = Path(tempfile.mkdtemp(prefix="donnees "))
-    env = outils.env_de_base(); env["LC_MESSAGES"] = "C"
+print("admin", getattr(ctypes, "windll", None) and ctypes.windll.shell32.IsUserAnAdmin(), flush=True)
+app = types.SimpleNamespace(dossier=dossier / "apps/éa", infos=dict(base=dict(port=0, bases=[["moi", "ma base"]], variables={"P": "{port}"})))
+app.dossier.mkdir(parents=True)
+for tour in range(2):
     t = time.time()
-    with open(d / "sortie.txt", "wb") as f:
-        p = subprocess.Popen([str(racine / "bin/initdb.exe"), "-D", str(d / "base"), "-U", "postgres", "-A", "trust", "-E", encodage, "--locale=C", "--no-instructions"],
-                             cwd=d, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if tuyau else f, stderr=subprocess.STDOUT, **options)
-        if lier: outils._lier_a_juice_maker(p)
-        sortie = p.communicate(timeout=60)[0] if tuyau else b""
-        p.wait(60)
-    print("==", nom, hex(p.returncode & 0xFFFFFFFF), round(time.time() - t, 1), "s", ((sortie or (d / "sortie.txt").read_bytes())[-300:]), flush=True)
-N, G = subprocess.CREATE_NO_WINDOW, subprocess.CREATE_NEW_PROCESS_GROUP
-cache = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)
-essai("rien")
-essai("tuyau", tuyau=True)
-essai("sans fenetre", creationflags=N)
-essai("sans fenetre, tuyau", creationflags=N, tuyau=True)
-essai("groupe", creationflags=G)
-essai("lie", lier=True)
-essai("comme juice", creationflags=N | G, lier=True)
-essai("console cachee", creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=cache)
-import shutil
-accent = Path(tempfile.mkdtemp(prefix="moteur é "))
-shutil.copytree(racine, accent / "pg")
-racine = accent / "pg"
-essai("accent UTF8", creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=cache)
-essai("accent SQL_ASCII", "SQL_ASCII", creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=cache)
-essai("accent SQL_ASCII, rien", "SQL_ASCII")
+    try:
+        b = bases.prendre(app)
+        bases.ajouter_vector()
+        print("ouverte", round(time.time() - t, 1), "s", bases.variables(app))
+        print(bases.requete(b.port, "SELECT datname, pg_encoding_to_char(encoding), datistemplate FROM pg_database"))
+        print(bases.requete(b.port, "CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\"; CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE TABLE IF NOT EXISTS t (n text); INSERT INTO t VALUES ('ÉTÉ €'); SELECT lower(n), length(n), '[1,2]'::vector <-> '[1,4]' FROM t", "ma base", "moi"))
+        t = time.time(); bases.rendre(b); print("fermée", round(time.time() - t, 1), "s", flush=True)
+    except Exception as e:
+        print("ECHEC", repr(e)); print((app.dossier / "base-outil.log").read_bytes()[-1500:]); print((app.dossier / "base.log").read_bytes()[-1500:] if (app.dossier / "base.log").exists() else "")

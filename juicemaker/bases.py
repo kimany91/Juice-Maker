@@ -186,8 +186,8 @@ class Base:
             return
         if not (self.donnees / "PG_VERSION").exists():
             outils.supprimer_dossier(self.donnees)
-            code, sortie = self._pg("initdb", "-D", str(self.donnees), "-U", "postgres", "-A", "trust", "-E", "UTF8", "--locale=C",
-                                    "--locale-provider=builtin", "--builtin-locale=C.UTF-8", "--no-instructions")
+            code, sortie = self._pg("initdb", "-D", str(self.donnees), "-U", "postgres", "-A", "trust", "-E", "SQL_ASCII", "--locale=C",
+                                    "--no-instructions")
             if code:
                 outils.supprimer_dossier(self.donnees)
                 raise ErreurJuice(f"La base de données n'a pas pu être créée. {_derniere(sortie)}")
@@ -206,8 +206,20 @@ class Base:
             code, sortie = self._pg("pg_ctl", "start", "-D", str(self.donnees), "-l", str(self.journal), "-w", "-t", "120")
             if not code:
                 self.port = port
+                self._passer_en_utf8()
                 return
         raise ErreurJuice(f"La base de données n'a pas pu démarrer. {_derniere(lire_texte(self.journal) or sortie)}")
+
+    def _passer_en_utf8(self) -> None:
+        """Créées directement en UTF-8, les bases échouent si le chemin contient un accent (C:\\Users\\Éloïse) :
+        on part donc sans encodage, puis on refait les modèles dont toutes les autres sont copiées."""
+        for nom, depuis in (("template1", "postgres"), ("postgres", "template1")):
+            if requete(self.port, f"SELECT 1 FROM pg_database WHERE datname = '{nom}' AND pg_encoding_to_char(encoding) = 'UTF8'", depuis):
+                continue
+            modele = "true" if nom == "template1" else "false"
+            requete(self.port, f"UPDATE pg_database SET datistemplate = false WHERE datname = '{nom}'", depuis)
+            requete(self.port, f"DROP DATABASE IF EXISTS {nom}", depuis)
+            requete(self.port, f"CREATE DATABASE {nom} TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' LOCALE 'C' IS_TEMPLATE {modele}", depuis)
 
     def arreter(self) -> None:
         if self.port:

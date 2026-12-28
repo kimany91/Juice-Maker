@@ -6,6 +6,7 @@ Par défaut teste le code source ; JUICE_EXE=chemin teste l'exécutable install�
 import http.client
 import json
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,9 @@ FINI = ("termine", "erreur", "arrete")
 class TestComplet(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.dossier = Path(tempfile.mkdtemp(prefix="juice é "))
+        # Pas mkdtemp : sous Windows, il réserve le dossier aux administrateurs, et PostgreSQL renonce à ces droits.
+        cls.dossier = Path(tempfile.gettempdir()) / f"juice é {secrets.token_hex(4)}"
+        cls.dossier.mkdir()
         executable = os.environ.get("JUICE_EXE")
         commande = [executable] if executable else [sys.executable, str(RACINE / "juice.py")]
         cls.processus = subprocess.Popen([*commande, "--serveur"], env={**os.environ, "JUICE_RACINE": str(cls.dossier)},
