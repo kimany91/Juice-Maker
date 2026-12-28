@@ -300,7 +300,6 @@ const actionDepot = action(async (f) => {
   try {
     const app = await api("installer", { depot: f.depot });
     envois.set(f.depot, app);
-    if (preferences.francais) await api(urlApp(app.id, "langue"), { actif: true });
   } catch (e) {
     envois.delete(f.depot);
     dessinerResultats();
@@ -355,8 +354,8 @@ async function traduireBlocs(racine) {
 async function traduireDetail(detail) {
   const cibles = [[detail, "description"]];
   const visiter = (f) => {
-    for (const c of f?.champs || []) cibles.push([c, "libelle"], [c, "aide"]);
-    for (const s of f?.sous || []) { cibles.push([s, "aide"]); visiter(s); }
+    for (const c of f?.champs || []) cibles.push([c, "aide"], ...(c.fr ? [] : [[c, "libelle"]]));
+    for (const s of f?.sous || []) { cibles.push([s, "aide"], ...(s.fr ? [] : [[s, "titre"]])); visiter(s); }
   };
   detail.entrees.forEach((e) => visiter(e.formulaire));
   const textes = await enFrancais(cibles.map(([o, k]) => o[k] || ""));
@@ -413,7 +412,13 @@ function allerAccueil() {
 
 const ouvrir = action(async (id, idEntree) => {
   const detail = await api(urlApp(id));
-  if (detail.francais && detail.etat === "prete") await traduireDetail(detail).catch((e) => avis(e.message));
+  if (detail.francais && detail.etat === "prete") {
+    const traduit = traduireDetail(detail).catch((e) => avis(e.message));
+    if ((await api("traducteur")).installe) await traduit;
+    else traduit.then(() => { // premier usage : on n'attend pas la fin du téléchargement
+      if (ouverte?.id === id && !ouverte.touche && !detail.actives.length && $("cadres").hidden) ouvrir(id, ouverte.entree?.id);
+    });
+  }
   ouverte = { id, detail, entree: detail.entrees[0] || null, journal: false };
   const active = detail.entrees.find((e) => detail.actives.includes(e.id));
   if (active) ouverte.entree = active;
@@ -707,13 +712,15 @@ function vueOptions(corps) {
   outilsEntree();
   ouverte.suivi = null;
   const valeurs = structuredClone(detail.valeurs[entree.id] || depart(entree));
-  corps.replaceChildren(h("form", { style: { "max-width": "620px", margin: "0 auto", padding: "36px 32px" }, onsubmit: (e) => {
+  const reglages = h("div", {}, ...formulaire(entree.formulaire || { champs: [], sous: [] }, valeurs));
+  corps.replaceChildren(h("form", { novalidate: true, class: "avant-lancement", onsubmit: (e) => {
     e.preventDefault();
+    if (verifier(reglages)) return;
     action(() => demarrerProgramme(corps, valeurs))();
   } },
-    h("h3", { style: { "font-size": "24px", "margin-bottom": "6px" } }, "Options de lancement"),
+    h("h3", { style: { "font-size": "24px", "margin-bottom": "6px" } }, "Avant de commencer"),
     detail.description && h("p", { class: "presentation" }, detail.description),
-    champsAvecExemples(entree, valeurs),
+    reglages,
     h("div", { class: "lancer" }, h("button", { class: "bouton jus" }, "Ouvrir l'app"))));
 }
 
@@ -738,16 +745,6 @@ function suivreJournal(id, entree, pre, surEtat) {
   };
 }
 
-function saisieConsole(id, entree) {
-  const champ = h("input", { "aria-label": "Répondre au programme", placeholder: "Répondre au programme, puis Entrée", autocomplete: "off" });
-  return h("form", { class: "saisie", onsubmit: action(async (e) => {
-    e.preventDefault();
-    const texte = champ.value;
-    champ.value = "";
-    await api(urlApp(id, "saisie"), { entree, texte });
-  }) }, champ, h("button", { class: "bouton" }, "Envoyer"));
-}
-
 function cartePanne(r, relancer) {
   const { id } = ouverte;
   const p = r.panne;
@@ -768,7 +765,7 @@ function cartePanne(r, relancer) {
   if (p?.reparation === "reinstaller") boutons.push(h("button", { class: "bouton jus", onclick: action(reinstaller) }, "Réinstaller"));
   return h("div", { class: "panne", role: "alert" },
     h("p", {}, h("strong", {}, "Le programme s'est arrêté sur une erreur.")),
-    h("p", {}, p ? p.message : "Le détail est dans le journal ci-dessous. Le mode d'emploi du projet donne parfois la solution."),
+    h("p", {}, p ? p.message : "Le détail est dans les détails techniques. Le mode d'emploi du projet donne parfois la solution."),
     boutons.length ? h("div", { class: "actions", style: { "justify-content": "flex-start" } }, boutons) : null);
 }
 
@@ -873,86 +870,210 @@ function vueProgramme(corps) {
   });
 }
 
-// ------------------------------------------------------------------ scripts : formulaire et résultat
+// ------------------------------------------------------------------ outils : réglages et résultat
 
-const IMAGES = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i, SONS = /\.(mp3|wav|ogg|flac|m4a|opus)$/i, VIDEOS = /\.(mp4|webm|mov|mkv|m4v)$/i;
+const IMAGES = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i, SONS = /\.(mp3|wav|ogg|flac|m4a|opus)$/i,
+  VIDEOS = /\.(mp4|webm|mov|mkv|m4v)$/i, TEXTES = /\.(txt|srt|vtt|md|csv|tsv|json|log)$/i;
 const taille = (o) => (o < 1024 ? `${o} o` : o < 1048576 ? `${(o / 1024).toFixed(0)} Ko` : `${(o / 1048576).toFixed(1).replace(".", ",")} Mo`);
+const duree = (s) => (s < 60 ? `${s.toFixed(0)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
 
-function galerie(id, fichiers) {
-  const images = fichiers.filter((f) => IMAGES.test(f.nom));
-  const autres = fichiers.filter((f) => !IMAGES.test(f.nom));
-  const rang = (f) => h("div", { class: "rang" }, h("span", { title: f.chemin }, `${f.nom} · ${taille(f.taille)}`),
-    h("button", { class: "lien", onclick: action(() => api(urlApp(id, "ouvrir"), { chemin: f.chemin })) }, "Dossier"));
-  return h("ul", { class: "fichiers" },
-    images.slice(0, 60).map((f) => h("li", { class: images.length === 1 ? "seul" : "" },
-      h("img", { src: lienFichier(id, f.chemin), alt: f.nom, loading: "lazy" }), rang(f))),
-    autres.slice(0, 60).map((f) => h("li", { class: "large" },
-      SONS.test(f.nom) ? h("audio", { controls: true, src: lienFichier(id, f.chemin) })
-        : VIDEOS.test(f.nom) ? h("video", { controls: true, src: lienFichier(id, f.chemin) }) : null, rang(f))));
+/** Montre le résultat lui-même : l'image, le son, le texte. Pas un nom de fichier. */
+function galerie(id, fichiers, source) {
+  const enregistrer = (f) => h("a", { class: "bouton", href: lienFichier(id, f.chemin), download: f.nom.split("/").at(-1) }, "Enregistrer");
+  const pied = (f) => h("div", { class: "rang" }, h("span", { title: f.chemin }, f.nom.split("/").at(-1), h("small", {}, taille(f.taille))),
+    enregistrer(f), h("button", { class: "bouton", onclick: action(() => api(urlApp(id, "ouvrir"), { chemin: f.chemin })) }, "Voir le dossier"));
+  const genre = (f) => (IMAGES.test(f.nom) ? 0 : VIDEOS.test(f.nom) ? 1 : SONS.test(f.nom) ? 2 : TEXTES.test(f.nom) ? 3 : 4);
+  const tries = [...fichiers].sort((a, b) => genre(a) - genre(b)).slice(0, 60);
+  const images = tries.filter((f) => genre(f) === 0);
+  let textes = 0;
+  return h("ul", { class: "fichiers" }, tries.map((f) => {
+    const g = genre(f);
+    const corps = g === 0 ? (images.length === 1 && source ? comparer(id, source, f) : h("img", { src: lienFichier(id, f.chemin), alt: f.nom, loading: "lazy" }))
+      : g === 1 ? h("video", { controls: true, src: lienFichier(id, f.chemin) })
+        : g === 2 ? h("audio", { controls: true, src: lienFichier(id, f.chemin) })
+          : g === 3 && f.taille < 400000 && textes++ < 1 ? apercuTexte(id, f) : null;
+    return h("li", { class: g === 0 && images.length > 1 ? "" : "large" }, corps, pied(f));
+  }));
 }
 
-const duree = (s) => (s < 60 ? `${s.toFixed(s < 10 ? 1 : 0).replace(".", ",")} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
+function boutonCopier(lire) {
+  return h("button", { class: "bouton", type: "button", onclick: action(async (e) => {
+    await navigator.clipboard.writeText(lire());
+    e.target.textContent = "Copié";
+    setTimeout(() => { e.target.textContent = "Copier le texte"; }, 1600);
+  }) }, "Copier le texte");
+}
+
+function apercuTexte(id, f) {
+  const texte = h("div", { class: "reponse" }, "…");
+  fetch(lienFichier(id, f.chemin)).then((r) => r.text()).then((t) => { texte.textContent = t.slice(0, 200000); });
+  return h("div", {}, texte, boutonCopier(() => texte.textContent));
+}
+
+/** Avant / après, avec une ligne à faire glisser. Seulement si les deux images se superposent. */
+function comparer(id, source, f) {
+  const apres = h("img", { src: lienFichier(id, f.chemin), alt: "Après" });
+  const avant = h("img", { src: lienFichier(id, source), alt: "Avant" });
+  const cadre = h("div", { class: "comparer" }, apres);
+  Promise.all([apres.decode(), avant.decode()]).then(() => {
+    const ecart = (avant.naturalWidth / avant.naturalHeight) / (apres.naturalWidth / apres.naturalHeight);
+    if (Math.abs(ecart - 1) > .02) return;
+    const curseur = h("input", { type: "range", min: 0, max: 100, value: 50, "aria-label": "Comparer avant et après",
+      oninput: () => cadre.style.setProperty("--coupe", curseur.value + "%") });
+    cadre.classList.add("actif");
+    cadre.append(h("div", { class: "avant" }, avant), h("span", { class: "gauche" }, "Avant"), h("span", { class: "droite" }, "Après"), curseur);
+  }).catch(() => {});
+  return cadre;
+}
+
+/** Le texte écrit par le programme, sans la tuyauterie : barres de progression, avertissements, journaux. */
+const TUYAUTERIE = /^\$ |\d+%\|| [\d.]+ ?[kMG]?i?B\/s|Warning\b|warnings\.warn|^\s*(\[?(INFO|DEBUG|WARN(ING)?)\b|\d{4}-\d\d-\d\d[ T]\d\d:)|^(Downloading|Loading|Using cache|Fetching) /i;
+function texteLisible(brut) {
+  const lignes = brut.slice(-120000).split("\n").filter((l) => !TUYAUTERIE.test(l));
+  return lignes.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+const avancement = (brut) => {
+  const fin = brut.slice(-1500);
+  const p = [...fin.matchAll(/(\d{1,3})(?:\.\d+)?\s?%/g)].at(-1) || null;
+  if (p) return Math.min(100, +p[1]);
+  const n = [...fin.matchAll(/\b(\d+)\s?\/\s?(\d+)\b/g)].at(-1);
+  return n && +n[2] > 1 && +n[1] <= +n[2] ? (100 * n[1]) / n[2] : null;
+};
+
+/** Le programme pose une question ? Ses réponses possibles deviennent des boutons. */
+function reponsesPossibles(brut) {
+  const lignes = brut.trimEnd().split("\n").slice(-25);
+  const question = lignes.at(-1) || "";
+  if (/[([]\s*(y\/n|yes\/no|o\/n|oui\/non)\s*[)\]]/i.test(question)) {
+    const fr = /o\/n|oui/i.test(question), longs = /yes|oui/i.test(question);
+    return [["Oui", fr ? (longs ? "oui" : "o") : longs ? "yes" : "y"], ["Non", longs ? (fr ? "non" : "no") : "n"]];
+  }
+  const menu = [];
+  for (const ligne of lignes.slice(0, -1).reverse()) {
+    const m = ligne.match(/^\s*[[(]?(\d{1,2}|[a-zA-Z])\s*[\])).:-]+\s+(\S.{0,70})$/);
+    if (m) menu.unshift([m[2].trim(), m[1]]);
+    else if (menu.length && ligne.trim()) break;
+  }
+  return menu.length >= 2 && menu.length <= 15 ? menu : [];
+}
+
+function saisieConsole(id, entree) {
+  const champ = h("input", { "aria-label": "Ta réponse", placeholder: "Ta réponse", autocomplete: "off" });
+  const boutons = h("div", { class: "reponses" });
+  const envoyer = action(async (texte) => { boutons.replaceChildren(); await api(urlApp(id, "saisie"), { entree, texte }); });
+  const zone = h("div", { class: "saisie" }, boutons, h("form", { onsubmit: (e) => {
+    e.preventDefault();
+    const texte = champ.value;
+    champ.value = "";
+    envoyer(texte);
+  } }, champ, h("button", { class: "bouton jus" }, "Répondre")));
+  let vu = "";
+  zone.proposer = (brut) => {
+    if (brut === vu) return;
+    vu = brut;
+    boutons.replaceChildren(...reponsesPossibles(brut).map(([titre, valeur]) =>
+      h("button", { class: "bouton", type: "button", onclick: () => envoyer(valeur) }, titre)));
+  };
+  return zone;
+}
 
 function vueFormulaire(corps) {
   const { id, entree, detail } = ouverte;
   const session = ouverte;
   const f = entree.formulaire || { champs: [], sous: [] };
   const valeurs = structuredClone(detail.valeurs[entree.id] || depart(entree));
-  const pre = h("pre", { class: "console" });
-  const titre = h("h3", {}, "Résultat"), chrono = h("span", { style: { color: "var(--discret)" } });
-  const arret = h("button", { class: "bouton", hidden: true, onclick: arreter }, "Arrêter");
+  /** Le bouton dit ce qui va se passer : « Transcrire », « Traduire », « Enlever le fond »… */
+  const verbe = () => {
+    const sous = f.sous.find((s) => s.nom === valeurs.sous);
+    const tache = (sous || f).champs.find((c) => c.verbes);
+    const choix = tache && ((sous ? valeurs.sous_valeurs : valeurs).champs?.[tache.cle] ?? tache.defaut);
+    return tache?.etiquettes[choix] || sous?.verbe || (sous?.technique ? "Lancer" : entree.verbe);
+  };
+  const pre = h("pre", { class: "console" }), reponse = h("div", { class: "reponse", hidden: true });
+  const titre = h("h3", {}), chrono = h("span", { class: "chrono" }), barreProgres = h("progress", { max: 100, hidden: true });
+  const arret = h("button", { class: "bouton", type: "button", hidden: true, onclick: arreter }, "Arrêter");
   const zonePanne = h("div"), zoneFichiers = h("div"), clavier = saisieConsole(id, entree.id);
-  const attente = h("div", {}, h("p", { class: "presentation" }, "Remplis le formulaire et lance : la réponse et les fichiers créés apparaîtront ici."),
-    detail.apercu && h("figure", { class: "apercu" }, h("img", { src: srcImage(detail, detail.apercu), alt: "", onerror: (e) => e.target.parentElement.remove() }),
-      h("figcaption", {}, "Image de la page GitHub du projet")));
-  const bouton = h("button", { class: "bouton jus" }, "Lancer");
-  pre.hidden = clavier.hidden = true;
-  let affiche = "";
+  const copier = boutonCopier(() => reponse.textContent);
+  const coulisses = h("details", { class: "coulisses" }, h("summary", {}, "Détails techniques"), pre);
+  const attente = h("div", { class: "attente-resultat" },
+    detail.apercu && h("img", { src: srcImage(detail, detail.apercu), alt: "", onerror: (e) => e.target.remove() }),
+    h("p", {}, "Ton résultat apparaîtra ici."));
+  const bouton = h("button", { class: "bouton jus" });
+  coulisses.hidden = clavier.hidden = copier.hidden = true;
+  let affiche = "", texteAffiche = null;
 
   const go = action(async () => {
+    const manque = verifier(reglages);
+    if (manque) return;
     bouton.disabled = true;
     try { await lancer(valeurs); } catch (e) { bouton.disabled = false; throw e; }
     affiche = "";
     ouverte.suivi = suivi();
   });
+  const source = () => {
+    const chercher = (g, v) => g?.champs.filter((c) => c.media === "image" && !c.multiple).map((c) => v?.champs?.[c.cle]).find(Boolean)
+      || (v?.sous && chercher(g.sous.find((s) => s.nom === v.sous), v.sous_valeurs));
+    return chercher(f, detail.valeurs[entree.id]);
+  };
   const suivi = () => suivreJournal(id, entree.id, pre, (r) => {
     if (ouverte !== session || !r) return;
-    const marche = enMarche(r.etat);
+    const marche = enMarche(r.etat), brut = pre.textContent;
     chrono.textContent = duree(r.duree);
-    if (r.etat === affiche) return;
-    affiche = r.etat;
     attente.hidden = true;
-    pre.hidden = false;
-    clavier.hidden = arret.hidden = !marche;
+    const lisible = texteLisible(brut);
+    if (lisible !== texteAffiche) { texteAffiche = lisible; reponse.textContent = lisible; }
+    const attend = marche && /[?:>»)\]]\s*$/.test(brut) && !brut.endsWith("\n") && !/%/.test(brut.slice(-200));
+    clavier.hidden = !attend;
+    if (attend) clavier.proposer(brut);
+    if (marche) {
+      const p = avancement(brut);
+      if (p === null) barreProgres.removeAttribute("value"); else barreProgres.value = p;
+      titre.textContent = p === null ? "C'est en cours…" : `C'est en cours : ${Math.round(p)} %`;
+    }
+    if (r.etat === affiche && !marche) return;
+    affiche = r.etat;
+    coulisses.hidden = false;
+    arret.hidden = barreProgres.hidden = !marche;
     bouton.disabled = marche;
-    bouton.textContent = marche ? "En cours…" : "Lancer";
-    titre.textContent = marche ? "En cours" : { termine: "Terminé", erreur: "Échec", arrete: "Arrêté" }[r.etat];
+    bouton.textContent = marche ? "En cours…" : verbe();
+    if (!marche) titre.textContent = { termine: "C'est prêt", erreur: "Ça n'a pas marché", arrete: "Arrêté" }[r.etat];
+    // Quand il y a des fichiers, ce sont eux le résultat ; le texte reste dans les détails.
+    const parFichier = r.fichiers.length > 0;
+    reponse.hidden = !lisible || (!marche && (parFichier || r.etat === "erreur"));
+    copier.hidden = reponse.hidden || marche;
+    if (!marche && !lisible && !parFichier && r.etat === "termine") { reponse.hidden = false; reponse.textContent = "Le programme a fini son travail sans rien afficher."; }
     zonePanne.replaceChildren(...(r.etat === "erreur" ? [cartePanne(r, async () => go())] : []));
-    zoneFichiers.replaceChildren(...(r.fichiers.length ? [galerie(id, r.fichiers)] : []));
+    zoneFichiers.replaceChildren(...(parFichier ? [galerie(id, r.fichiers, source())] : []));
   });
 
+  const reglages = h("div", {}, ...formulaire(f, valeurs));
+  bouton.textContent = verbe();
   corps.append(h("div", { class: "atelier" },
-    h("form", { onsubmit: (e) => { e.preventDefault(); go(); } },
+    h("form", { novalidate: true, onchange: () => { if (!bouton.disabled) bouton.textContent = verbe(); }, onsubmit: (e) => { e.preventDefault(); go(); } },
       detail.description && h("p", { class: "presentation" }, detail.description),
       detail.avertissements.map((a) => h("p", { class: "note" }, a)),
-      champsAvecExemples(entree, valeurs),
-      h("div", { class: "lancer" }, bouton)),
+      reglages, h("div", { class: "lancer" }, bouton)),
     h("section", { class: "resultat", "aria-label": "Résultat" },
-      h("div", { class: "etat" }, titre, chrono, h("span", { class: "espace" }), arret),
-      attente, zonePanne, zoneFichiers, pre, clavier)));
+      h("div", { class: "etat" }, titre, chrono, h("span", { class: "espace" }), arret), barreProgres,
+      attente, zonePanne, zoneFichiers, reponse, copier, clavier, coulisses)));
   ouverte.suivi = suivi();
 }
 
+/** Programmes qui dialoguent : une conversation, avec des boutons quand les réponses sont connues. */
 function vueConsole(corps) {
   const { id, entree } = ouverte;
   const session = ouverte;
-  const pre = h("pre", { class: "console" }), zonePanne = h("div"), zoneFichiers = h("div");
+  const pre = h("pre", { class: "conversation" }), zonePanne = h("div"), zoneFichiers = h("div"), clavier = saisieConsole(id, entree.id);
   let affiche = "";
-  corps.append(h("div", { class: "terminal" }, zonePanne, zoneFichiers, pre, saisieConsole(id, entree.id)));
+  corps.append(h("div", { class: "terminal" }, zonePanne, zoneFichiers, pre, clavier));
   const go = action(async () => { await lancer({}); affiche = ""; ouverte.suivi = suivi(); });
   const suivi = () => suivreJournal(id, entree.id, pre, (r) => {
     if (ouverte !== session) return;
     if (!r) { go(); return; }
+    const commande = pre.firstChild;
+    if (commande?.data.startsWith("$ ")) commande.data = commande.data.replace(/^\$ .*\n?/, "");
+    clavier.hidden = !enMarche(r.etat);
+    if (enMarche(r.etat)) clavier.proposer(pre.textContent);
     if (r.etat + r.url === affiche) return;
     affiche = r.etat + r.url;
     zonePanne.replaceChildren(...(r.etat === "erreur" ? [cartePanne(r, async () => go())] : []));
@@ -960,137 +1081,252 @@ function vueConsole(corps) {
     outilsEntree(
       r.url && h("button", { class: "bouton jus", onclick: () => window.open(r.url, "_blank") }, "Ouvrir la page"),
       enMarche(r.etat) ? h("button", { class: "bouton", onclick: arreter }, "Arrêter")
-        : h("button", { class: "bouton jus", onclick: go }, "Relancer"));
+        : h("button", { class: "bouton jus", onclick: go }, "Recommencer"));
   });
   ouverte.suivi = suivi();
 }
 
-// ------------------------------------------------------------------ construction du formulaire
+// ------------------------------------------------------------------ construction des réglages
 
 let compteur = 0;
 
-/** Le formulaire, précédé des exemples trouvés sur la page GitHub : un clic le remplit. */
-function champsAvecExemples(entree, valeurs) {
-  const f = entree.formulaire || { champs: [], sous: [] };
-  const zone = h("div", {}, formulaire(f, valeurs, true));
-  if (!entree.exemples?.length) return zone;
-  return [h("div", { class: "exemples" }, h("span", {}, "Exemples de la page GitHub"),
-    entree.exemples.slice(0, 5).map((e) => h("button", { type: "button", title: e.titre, onclick: () => {
-      for (const cle of Object.keys(valeurs)) delete valeurs[cle];
-      Object.assign(valeurs, structuredClone(e.valeurs));
-      zone.replaceChildren(...formulaire(f, valeurs, true));
-    } }, e.titre))), zone];
+/** Signale le premier champ obligatoire resté vide. Renvoie true s'il en manque un. */
+function verifier(zone) {
+  zone.querySelectorAll(".manque").forEach((e) => e.classList.remove("manque"));
+  const vide = [...zone.querySelectorAll("[data-requis]")].find((e) => !e.valeurActuelle().trim());
+  if (!vide) return false;
+  vide.classList.add("manque");
+  vide.scrollIntoView({ block: "center", behavior: "smooth" });
+  vide.querySelector("button, input, textarea, select")?.focus({ preventScroll: true });
+  return true;
 }
 
-function formulaire(f, valeurs, libre = false) {
+function formulaire(f, valeurs) {
   valeurs.champs ||= {};
-  const requis = f.champs.filter((c) => c.requis);
-  let courants = f.champs.filter((c) => !c.requis), avances = [];
-  if (courants.length > 8) {
-    // Beaucoup d'options : on met en avant les plus parlantes, le reste se déplie.
-    const interet = (c) => (c.vedette ? -5 : 0) + ({ zone: 0, fichier: 1, dossier: 2, sortie: 2, choix: 3, secret: 4 }[c.genre] ?? 5) - (c.aide ? .5 : 0);
-    const devant = new Set([...courants].sort((a, b) => interet(a) - interet(b)).slice(0, Math.max(6, courants.filter((c) => c.vedette).length)));
-    avances = courants.filter((c) => !devant.has(c));
-    courants = courants.filter((c) => devant.has(c));
-  }
-  const bloc = [...requis, ...courants].map((c) => champ(c, valeurs.champs));
-  const plus = avances.map((c) => champ(c, valeurs.champs));
-  if (libre) {
-    const id = "libre-" + ++compteur;
-    plus.push(h("div", { class: "champ" }, h("label", { for: id }, "Arguments supplémentaires"),
-      h("input", { id, value: valeurs.libre || "", placeholder: "--exemple valeur", spellcheck: "false",
-        oninput: (e) => { valeurs.libre = e.target.value; } }),
-      h("small", {}, "Pour les habitués : ajoutés tels quels à la commande.")));
-  }
-  const details = plus.length ? h("details", { class: "options" },
-    h("summary", {}, avances.length ? `Toutes les options (${avances.length})` : "Avancé"), plus) : null;
-
-  let zoneSous = null;
+  const groupe = (nom) => f.champs.filter((c) => c.groupe === nom).map((c) => champ(c, valeurs.champs));
+  const plus = groupe("plus"), technique = groupe("technique");
+  const blocs = [];
   if (f.sous.length) {
     const cible = h("div");
-    const noms = f.sous.map((s) => s.nom);
-    if (!noms.includes(valeurs.sous) && f.sous_requis) valeurs.sous = actionEvidente(f)?.nom || noms[0];
+    const visibles = f.sous.filter((s) => !s.technique), cachees = f.sous.filter((s) => s.technique);
+    if (!f.sous.some((s) => s.nom === valeurs.sous) && (f.sous_requis || visibles.length === 1)) valeurs.sous = (actionEvidente(f) || visibles[0]).nom;
     const montrer = () => {
       const s = f.sous.find((x) => x.nom === valeurs.sous);
       cible.replaceChildren(...(s ? formulaire(s, (valeurs.sous_valeurs ||= {})) : []));
     };
-    const id = "sous-" + ++compteur;
-    zoneSous = [h("div", { class: "champ" }, h("label", { for: id }, "Que veux-tu faire ?"),
-      h("select", { id, onchange: (e) => { valeurs.sous = e.target.value; valeurs.sous_valeurs = {}; montrer(); } },
-        !f.sous_requis && h("option", { value: "" }, "—"),
-        f.sous.map((s) => h("option", { value: s.nom, selected: s.nom === valeurs.sous }, s.aide ? `${s.nom} : ${s.aide}` : s.nom)))), cible];
+    const nom = "action-" + ++compteur;
+    const carte = (s) => h("label", {}, h("input", { type: "radio", name: nom, checked: s.nom === valeurs.sous,
+      onchange: () => { valeurs.sous = s.nom; valeurs.sous_valeurs = {}; montrer(); } }), h("strong", {}, s.titre), s.aide && h("span", {}, s.aide));
+    if (f.sous.length > 1) {
+      const autres = h("div", { class: "cartes", hidden: !cachees.some((s) => s.nom === valeurs.sous) }, cachees.map(carte));
+      blocs.push(h("fieldset", { class: "champ" }, h("legend", {}, "Que veux-tu faire ?"), h("div", { class: "cartes" }, visibles.map(carte)), autres,
+        cachees.length > 0 && autres.hidden && h("button", { class: "lien", type: "button", onclick: (e) => { autres.hidden = false; e.target.remove(); } }, "Autres actions")));
+    }
+    blocs.push(cible);
     montrer();
   }
-  return [zoneSous, bloc, details].flat().filter(Boolean);
+  blocs.push(...groupe("principal"));
+  if (plus.length || technique.length) {
+    const filtre = plus.length + technique.length > 14 && h("input", { type: "search", class: "filtre", placeholder: "Chercher un réglage", "aria-label": "Chercher un réglage",
+      oninput: (e) => {
+        const mots = e.target.value.toLowerCase();
+        zone.querySelectorAll(".champ").forEach((c) => { c.hidden = !c.textContent.toLowerCase().includes(mots); });
+        if (mots) zone.querySelectorAll("details").forEach((d) => { d.open = true; });
+      } });
+    const zone = h("details", { class: "options" }, h("summary", {}, "Plus de réglages"), filtre, plus,
+      technique.length > 0 && h("details", { class: "options" }, h("summary", {}, "Réglages techniques"),
+        h("p", { class: "note" }, "Ils sont déjà bien réglés. Change-les seulement si tu sais à quoi ils servent."), technique));
+    blocs.push(zone);
+  }
+  return blocs.flat().filter(Boolean);
+}
+
+const MEDIAS = {
+  image: ["ton image", "tes images", "image/*"], video: ["ta vidéo", "tes vidéos", "video/*"], audio: ["ton fichier audio", "tes fichiers audio", "audio/*,video/*"],
+  pdf: ["ton PDF", "tes PDF", ".pdf"], tableau: ["ton tableau", "tes tableaux", ".csv,.tsv,.xlsx,.xls"], texte: ["ton document", "tes documents", ""], fichier: ["ton fichier", "tes fichiers", ""],
+};
+const nomCourt = (chemin) => chemin.split(/[\\/]/).filter(Boolean).at(-1) || chemin;
+
+/** Les langues s'affichent en français, quelle que soit la façon dont le projet les écrit. */
+function etiquettesLangues(choix) {
+  const fr = new Intl.DisplayNames(["fr"], { type: "language" }), en = new Intl.DisplayNames(["en"], { type: "language" });
+  const parNom = new Map();
+  for (const a of "abcdefghijklmnopqrstuvwxyz") for (const b of "abcdefghijklmnopqrstuvwxyz") {
+    const nom = en.of(a + b);
+    if (nom !== a + b) parNom.set(nom.toLowerCase(), a + b);
+  }
+  const vus = new Map();
+  for (const v of choix) {
+    const code = /^[a-z]{2,3}([-_][a-z]{2,4})?$/i.test(v) ? v.replace("_", "-") : parNom.get(v.toLowerCase());
+    let nom = v;
+    try { nom = code ? fr.of(code) : v; } catch { /* pas un code de langue */ }
+    nom = nom[0].toUpperCase() + nom.slice(1);
+    if (!vus.has(nom)) vus.set(nom, v);
+  }
+  return [...vus].map(([nom, v]) => [v, nom]).sort((a, b) => a[1].localeCompare(b[1], "fr"));
 }
 
 function champ(c, valeurs) {
   const id = "champ-" + ++compteur;
   const valeur = valeurs[c.cle];
   const defaut = c.defaut === null || c.defaut === undefined ? "" : String(c.defaut);
-  const noter = (v) => { valeurs[c.cle] = v; };
-  const etiquette = [c.libelle, c.requis && h("span", { class: "obligatoire" }, " (obligatoire)")];
+  const noter = (v) => { valeurs[c.cle] = v; ouverte.touche = true; bloc?.classList.remove("manque"); };
   const aide = c.aide && h("small", { id: id + "-aide" }, c.aide);
   const decrit = { "aria-describedby": c.aide ? id + "-aide" : null };
+  let bloc = null;
+  /** Un champ avec son titre, son contrôle et son explication. */
+  const monter = (controle, { groupe = false, cote = null } = {}) => {
+    bloc = h(groupe ? "fieldset" : "div", { class: "champ" },
+      groupe ? h("legend", {}, c.libelle) : h("div", { class: "titre" }, h("label", { for: id }, c.libelle), cote), controle, aide,
+      c.requis && h("em", { class: "rappel", role: "alert" }, c.genre === "choix" ? "Fais ton choix ici." : ["fichier", "dossier"].includes(c.genre) ? "Il me faut ça pour commencer." : "Remplis ça pour commencer."));
+    if (c.requis) {
+      bloc.dataset.requis = "";
+      bloc.valeurActuelle = () => String(valeurs[c.cle] ?? defaut);
+    }
+    return bloc;
+  };
 
   if (c.genre === "bascule") {
     return h("div", { class: "champ" }, h("label", { class: "interrupteur" },
       h("input", { type: "checkbox", checked: valeur ?? !!c.defaut, onchange: (e) => noter(e.target.checked) }),
       h("span", {}, c.libelle), aide));
   }
-  if (c.genre === "choix" && !c.multiple) {
+
+  if (c.genre === "choix" && !c.multiple) return champChoix();
+  if (c.style === "couleur") return champCouleur();
+  if (["fichier", "dossier"].includes(c.genre)) return champFichier();
+  if (c.style === "cases") {
+    const parts = String(valeur ?? defaut).split("\n");
+    return monter(h("div", { class: "cases" }, Array.from({ length: c.cases }, (_, i) => h("input", { type: "number", step: "any", value: parts[i] ?? "",
+      "aria-label": `${c.libelle}, valeur ${i + 1}`, oninput: (e) => { parts[i] = e.target.value; noter(parts.every(Boolean) ? parts.join("\n") : ""); } }))), { groupe: true });
+  }
+  if (["entier", "nombre"].includes(c.genre) && !c.multiple) return champNombre();
+  if (c.genre === "zone" || c.multiple) {
+    const exemple = c.exemple || (c.multiple ? "Un par ligne" : "");
+    return monter(h("textarea", { id, ...decrit, value: valeur ?? defaut, rows: c.multiple ? 2 : 4, placeholder: exemple && !c.multiple ? "Par exemple : " + exemple : exemple,
+      oninput: (e) => noter(e.target.value) }));
+  }
+  return monter(h("input", { id, ...decrit, value: valeur ?? "", autocomplete: "off", spellcheck: "false",
+    type: c.genre === "secret" ? "password" : "text",
+    placeholder: c.style === "lien" ? "Colle le lien ici" : c.exemple && !defaut ? "Par exemple : " + c.exemple : defaut,
+    oninput: (e) => noter(e.target.value) }));
+
+  function champChoix() {
     const choisie = valeur ?? defaut;
-    if (c.choix.length <= 4 && c.choix.join("").length < 40) {
-      const options = defaut || c.requis ? c.choix : ["", ...c.choix];
-      return h("fieldset", { class: "champ", ...decrit }, h("legend", {}, etiquette), h("div", { class: "segments" },
-        options.map((o) => h("label", {}, h("input", { type: "radio", name: id, value: o, checked: o === choisie,
-          onchange: () => noter(o) }), o || "Auto"))), aide);
+    const paires = c.style === "langue" ? etiquettesLangues(c.choix) : c.choix.map((v) => [v, c.etiquettes?.[v] || v]);
+    const court = paires.length <= 5 && paires.map((p) => p[1]).join("").length < 48 && !c.souple;
+    const connue = c.choix.includes(choisie);
+    if (court) {
+      const options = defaut || c.requis ? paires : [["", "Automatique"], ...paires];
+      return monter(h("div", { class: "segments" }, options.map(([v, nom]) => h("label", {},
+        h("input", { type: "radio", name: id, value: v, checked: v === choisie, onchange: () => noter(v) }), nom))), { groupe: true });
     }
-    return h("div", { class: "champ" }, h("label", { for: id }, etiquette),
-      h("select", { id, ...decrit, onchange: (e) => noter(e.target.value) },
-        (!defaut || !c.choix.includes(defaut)) && h("option", { value: "" }, c.requis ? "Choisir…" : "Auto"),
-        c.choix.map((o) => h("option", { value: o, selected: o === choisie }, o))), aide);
-  }
-  if (c.genre === "zone" || (c.multiple && !["fichier", "dossier"].includes(c.genre))) {
-    return h("div", { class: "champ" }, h("label", { for: id }, etiquette),
-      h("textarea", { id, ...decrit, value: valeur ?? defaut, rows: c.multiple ? 2 : 3, oninput: (e) => noter(e.target.value) }),
-      c.multiple && h("small", {}, c.choix ? `Une valeur par ligne, parmi : ${c.choix.join(", ")}` : "Une valeur par ligne."), aide);
+    const autre = h("input", { hidden: !choisie || connue, value: connue ? "" : choisie, placeholder: "Écris ta valeur", "aria-label": `${c.libelle}, autre valeur`,
+      oninput: (e) => noter(e.target.value) });
+    const option = ([v, nom]) => h("option", { value: v, selected: v === choisie }, nom);
+    const conseilles = paires.length > 8 ? paires.filter(([v]) => v === defaut || c.conseilles?.includes(v)) : [];
+    return monter([h("select", { id, ...decrit, onchange: (e) => {
+      autre.hidden = e.target.value !== "\0";
+      noter(autre.hidden ? e.target.value : autre.value);
+      if (!autre.hidden) autre.focus();
+    } },
+      (!defaut || !c.choix.includes(defaut)) && h("option", { value: "" }, c.requis ? "Choisir…" : "Automatique"),
+      conseilles.length ? [h("optgroup", { label: "Conseillés" }, conseilles.map(option)),
+        h("optgroup", { label: "Tous" }, paires.filter((p) => !conseilles.includes(p)).map(option))] : paires.map(option),
+      c.souple && h("option", { value: "\0", selected: !autre.hidden }, "Autre…")), c.souple && autre]);
   }
 
-  const texte = c.multiple
-    ? h("textarea", { id, ...decrit, rows: 2, value: valeur ?? defaut, placeholder: "Un fichier par ligne", oninput: (e) => noter(e.target.value) })
-    : h("input", {
-      id, ...decrit, value: valeur ?? "", placeholder: defaut, spellcheck: "false", autocomplete: "off",
-      type: c.genre === "secret" ? "password" : ["entier", "nombre"].includes(c.genre) ? "number" : "text",
-      step: c.genre === "nombre" ? "any" : null, oninput: (e) => noter(e.target.value) });
-  if (!["fichier", "dossier", "sortie"].includes(c.genre)) {
-    return h("div", { class: "champ" }, h("label", { for: id }, etiquette), texte, aide);
+  function champNombre() {
+    const depart = valeur ?? defaut;
+    if (c.style === "hasard") {
+      const nombre = h("input", { id, ...decrit, type: "number", value: valeur ?? "", placeholder: "Différent à chaque fois", oninput: (e) => noter(e.target.value) });
+      return monter(h("div", { class: "avec-bouton" }, nombre, h("button", { class: "bouton", type: "button", onclick: () => {
+        nombre.value = Math.floor(Math.random() * 1e9);
+        noter(nombre.value);
+      } }, "Tirer au hasard")));
+    }
+    if (!c.bornes) {
+      const nombre = h("input", { id, ...decrit, type: "number", step: c.genre === "nombre" ? "any" : 1, value: valeur ?? "", placeholder: defaut || "Automatique", oninput: (e) => noter(e.target.value) });
+      const pas = (sens) => () => { nombre.value = String((parseFloat(nombre.value || defaut || 0) || 0) + sens); noter(nombre.value); };
+      return monter(h("div", { class: "pas-a-pas" }, h("button", { class: "bouton", type: "button", "aria-label": "Moins", onclick: pas(-1) }, "−"), nombre,
+        h("button", { class: "bouton", type: "button", "aria-label": "Plus", onclick: pas(1) }, "+")));
+    }
+    const { min, max, pas } = c.bornes;
+    const milieu = Math.round((min + (max - min) / 2) / pas) * pas;
+    const remplir = () => glissiere.style.setProperty("--rempli", `${(100 * (glissiere.value - min)) / (max - min)}%`);
+    const glissiere = h("input", { id, ...decrit, type: "range", min, max, step: pas, value: depart === "" ? milieu : depart, oninput: () => {
+      exact.value = glissiere.value;
+      noter(glissiere.value);
+      remplir();
+    } });
+    // On peut aussi taper une valeur précise, même hors du curseur.
+    const exact = h("input", { type: "number", class: "exact", step: "any", value: depart === "" ? "" : depart, "aria-label": `${c.libelle}, valeur précise`,
+      placeholder: "Auto", oninput: () => { if (exact.value) glissiere.value = exact.value; noter(exact.value); remplir(); } });
+    remplir();
+    return monter(glissiere, { cote: exact });
   }
 
-  const poser = (chemins) => {
-    if (!chemins.length) return;
-    texte.value = c.multiple ? [texte.value.trim(), ...chemins].filter(Boolean).join("\n") : chemins[0];
-    noter(texte.value);
-  };
-  const deposer = action(async (fichiers) => {
-    const chemins = [];
-    for (const fichier of fichiers) {
-      if (chemins.length && !c.multiple) break;
-      chemins.push((await api(urlApp(ouverte.id, "deposer?nom=" + encodeURIComponent(fichier.name)), fichier, true)).chemin);
-    }
-    poser(chemins);
-  });
-  const parcourir = native
-    ? action(async () => poser((await api("choisir", { genre: c.genre, multiple: c.multiple })).chemins))
-    : () => { const i = h("input", { type: "file", multiple: c.multiple, onchange: () => deposer(i.files) }); i.click(); };
-  const zone = h("div", { class: "avec-bouton depose" }, texte,
-    (native || c.genre === "fichier") && h("button", { class: "bouton", type: "button", onclick: parcourir }, c.genre === "sortie" ? "Enregistrer sous…" : "Parcourir…"));
-  if (c.genre === "fichier") {
-    zone.addEventListener("dragover", () => zone.classList.add("dessus-zone"));
-    zone.addEventListener("dragleave", () => zone.classList.remove("dessus-zone"));
-    zone.addEventListener("drop", (e) => { zone.classList.remove("dessus-zone"); deposer(e.dataTransfer.files); });
+  function champCouleur() {
+    const lignes = String(valeur ?? "").split("\n").map(Number);
+    const hexa = c.format === "hex" ? (valeur || defaut || "#ffffff") : lignes.length >= 3 ? "#" + lignes.slice(0, 3).map((n) => n.toString(16).padStart(2, "0")).join("") : "#ffffff";
+    const ecrire = (h6) => (c.format === "hex" ? h6 : [1, 3, 5].map((i) => parseInt(h6.slice(i, i + 2), 16)).concat(c.format === "rgba" ? [255] : []).join("\n"));
+    const pastille = h("input", { id, type: "color", value: hexa, oninput: () => { perso.checked = true; noter(ecrire(pastille.value)); } });
+    const perso = h("input", { type: "radio", name: id, checked: !!valeur, onchange: () => noter(ecrire(pastille.value)) });
+    const transparent = c.format === "rgba" && defaut.split("\n")[3] === "0";
+    return monter(h("div", { class: "segments" },
+      h("label", {}, h("input", { type: "radio", name: id, checked: !valeur, onchange: () => noter("") }), transparent ? "Transparent" : "Normal"),
+      h("label", { class: "teinte" }, perso, "Une couleur", pastille)), { groupe: true });
   }
-  return h("div", { class: "champ" }, h("label", { for: id }, etiquette), zone, aide);
+
+  function champFichier() {
+    let chemins = String(valeur || "").split("\n").filter(Boolean);
+    const estDossier = c.genre === "dossier";
+    const [un, plusieurs, accepte] = MEDIAS[c.media] || MEDIAS.fichier;
+    const quoi = estDossier ? "un dossier" : c.multiple ? plusieurs : un;
+    const zone = h("div", { class: "depose" });
+    const poser = (nouveaux) => {
+      if (!nouveaux.length) return;
+      chemins = c.multiple ? [...new Set([...chemins, ...nouveaux])] : [nouveaux[0]];
+      noter(chemins.join("\n"));
+      dessiner();
+    };
+    const deposer = action(async (fichiers) => {
+      const recus = [];
+      for (const fichier of [...fichiers].slice(0, c.multiple ? 200 : 1)) {
+        recus.push((await api(urlApp(ouverte.id, "deposer?nom=" + encodeURIComponent(fichier.name)), fichier, true)).chemin);
+      }
+      poser(recus);
+    });
+    const parcourir = (genre) => (native
+      ? action(async () => poser((await api("choisir", { genre, multiple: c.multiple && genre === "fichier" })).chemins))
+      : () => { const i = h("input", { type: "file", accept: accepte, multiple: c.multiple, onchange: () => deposer(i.files) }); i.click(); });
+    const vignette = (chemin) => {
+      const lien = lienFichier(ouverte.id, chemin);
+      return IMAGES.test(chemin) ? h("img", { src: lien, alt: "", onerror: (e) => e.target.remove() })
+        : VIDEOS.test(chemin) ? h("video", { src: lien, controls: true, muted: true }) : SONS.test(chemin) ? h("audio", { src: lien, controls: true }) : null;
+    };
+    const dessiner = () => {
+      zone.classList.toggle("rempli", chemins.length > 0);
+      if (chemins.length) {
+        zone.replaceChildren(...chemins.map((chemin) => h("div", { class: "choisi" }, vignette(chemin), h("div", {}, h("span", { title: chemin }, nomCourt(chemin)),
+          h("button", { class: "lien", type: "button", onclick: () => { chemins = chemins.filter((x) => x !== chemin); noter(chemins.join("\n")); dessiner(); } }, "Retirer")))),
+          h("button", { class: "bouton", type: "button", onclick: parcourir(estDossier ? "dossier" : "fichier") }, c.multiple ? "En ajouter" : "Changer"));
+      } else if (estDossier && !native) {
+        zone.replaceChildren(h("input", { id, placeholder: "Emplacement du dossier", oninput: (e) => noter(e.target.value) }));
+      } else {
+        zone.replaceChildren(...[h("button", { class: "inviter", id, type: "button", ...decrit, onclick: parcourir(estDossier ? "dossier" : "fichier") },
+          h("strong", {}, estDossier ? "Choisir un dossier" : `Dépose ${quoi} ici`), !estDossier && h("span", {}, "ou clique pour choisir")),
+          c.dossier_possible && native && h("button", { class: "lien", type: "button", onclick: parcourir("dossier") }, "Choisir tout un dossier")].filter(Boolean));
+      }
+    };
+    if (!estDossier) {
+      zone.addEventListener("dragover", () => zone.classList.add("dessus-zone"));
+      zone.addEventListener("dragleave", () => zone.classList.remove("dessus-zone"));
+      zone.addEventListener("drop", (e) => { zone.classList.remove("dessus-zone"); deposer(e.dataTransfer.files); });
+    }
+    dessiner();
+    return monter(zone);
+  }
 }
 
 // ------------------------------------------------------------------ boucle

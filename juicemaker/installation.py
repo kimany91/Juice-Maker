@@ -587,7 +587,7 @@ def importer(archive: Path, nom_fichier: str, couleurs_prises=(), depot: str = "
         raise
     page = lecture.page_github(projet)
     analyse.update(lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
-                   apercu=lecture.apercu(page, projet), depot=depot or lecture.depot(page, analyse["nom"]))
+                   apercu=lecture.apercu(page, projet), intro=re.sub(r"<[^>]+>|\]\([^)]*\)|[#*`!\[]", " ", page)[:2500], depot=depot or lecture.depot(page, analyse["nom"]))
     # La couleur la moins utilisée, pour que les cubes voisins se distinguent.
     couleur = min(range(NOMBRE_COULEURS), key=lambda c: (list(couleurs_prises).count(c), c))
     app = App(dossier, dict(analyse, etat="installation", erreur="", reglages={}, valeurs={},

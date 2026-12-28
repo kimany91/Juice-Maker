@@ -31,6 +31,8 @@ def simple(valeur):
 
 
 def finir(description):
+    if any("--require-virtualenv" in o["options"] for o in description["options"]):
+        os._exit(0)  # c'est pip, lancé par le projet : ses options ne nous intéressent pas
     with open(SORTIE, "w", encoding="utf-8") as f:
         json.dump(description, f)
     os._exit(0)
@@ -84,6 +86,12 @@ def decrire_argparse(parseur):
             metavar=action.metavar if isinstance(action.metavar, str) else "",
             action=nature, nargs=action.nargs, drapeau_non=non))
     return dict(options=options, sous=sous, sous_requis=sous_requis)
+
+
+def bornes_click(type_):
+    if not hasattr(type_, "min") or not hasattr(type_, "max"):
+        return {}
+    return dict(mini=type_.min, maxi=type_.max)
 
 
 def installer_argparse():
@@ -167,7 +175,7 @@ def decrire_click(commande, contexte=None):
             defaut=simple(defaut), requis=bool(p.required), aide=aide,
             cachee=bool(getattr(p, "hidden", False)), metavar=p.metavar or "", action=nature,
             nargs="*" if p.nargs == -1 else p.nargs, secret=bool(getattr(p, "hide_input", False)),
-            drapeau_non=next(iter(getattr(p, "secondary_opts", None) or []), "")))
+            drapeau_non=next(iter(getattr(p, "secondary_opts", None) or []), ""), **bornes_click(type_)))
     for o in options:
         if o["type"] in ("StringParamType", "Choice", "FuncParamType", "UnprocessedParamType"):
             o["type"] = "str"

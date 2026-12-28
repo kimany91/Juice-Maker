@@ -238,6 +238,10 @@ def valeurs_depuis_arguments(formulaire: dict, arguments: list[str]) -> dict | N
             c = options.get(nom)
             if c is None:
                 return None
+            if c["genre"] == "bascule" and c.get("ecrit_valeur"):
+                valeur, i = (valeur, i) if egal else (arguments[i] if i < len(arguments) else "", i + 1)
+                valeurs["champs"][c["cle"]] = valeur.lower() in ("true", "1", "yes")
+                continue
             if c["genre"] == "bascule":
                 valeurs["champs"][c["cle"]] = not (nom == c.get("drapeau_non") or c.get("inverse"))
                 continue
@@ -272,6 +276,7 @@ def _mettre_en_vedette(formulaire: dict, valeurs: dict) -> None:
             c["vedette"] = True
     for s in formulaire["sous"]:
         if s["nom"] == valeurs.get("sous"):
+            s["vedette"] = True
             _mettre_en_vedette(s, valeurs["sous_valeurs"])
 
 
@@ -303,7 +308,11 @@ def _sans_fichiers_fictifs(formulaire: dict, valeurs: dict, dossier: Path) -> No
                 c["genre"] == "fichier" or not c["drapeau"]) and re.search(r"\.\w{2,5}$", valeur) \
                 and "://" not in valeur and not (dossier / valeur.splitlines()[0]).exists()
             if fictif:
+                c.setdefault("modele", valeur.splitlines()[0])  # son extension dit ce que le programme attend
                 del valeurs["champs"][c["cle"]]
+                continue
+        if valeur not in (None, "", True, False) and str(valeur) not in c.get("exemples", []):
+            c.setdefault("exemples", []).append(str(valeur))
     for s in formulaire["sous"]:
         if s["nom"] == valeurs.get("sous"):
             _sans_fichiers_fictifs(s, valeurs["sous_valeurs"], dossier)

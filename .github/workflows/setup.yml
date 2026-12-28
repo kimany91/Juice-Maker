@@ -44,6 +44,7 @@ jobs:
           python-version: "3.12"
       - run: python tests/test_lecture.py
       - run: python tests/test_recherche.py
+      - run: python tests/test_interface.py
       - run: python tests/test_complet.py
         env:
           JUICE_TEST_RELEASE: "1"

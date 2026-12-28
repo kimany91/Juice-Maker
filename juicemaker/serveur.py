@@ -22,6 +22,7 @@ from . import __version__, installation, outils
 from .analyse import lire_texte
 from .execution import Execution
 from .ia_locale import ia
+from .interface import habiller
 from .installation import App
 from .recherche import lire_readme, recherche
 from .traduction import traducteur
@@ -43,10 +44,12 @@ class Atelier:
         self.choisir = None  # fourni par la fenêtre native : boîte de dialogue « ouvrir »
         self.quitter = lambda: None
         outils.preparer_dossiers()
+        self.choisis: set[str] = set()  # fichiers désignés dans la fenêtre : on peut en montrer l'aperçu
+        self.preferences = dict(francais=True)
         try:
-            self.preferences = json.loads((outils.DONNEES / "preferences.json").read_text(encoding="utf-8"))
+            self.preferences |= json.loads((outils.DONNEES / "preferences.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            self.preferences = {}
+            pass
         for fiche in sorted(APPS.glob("*/juice.json")):
             try:
                 app = App(fiche.parent, json.loads(fiche.read_text(encoding="utf-8")))
@@ -84,16 +87,21 @@ class Atelier:
         return dict(
             id=app.id, nom=i["nom"], description=i["description"], couleur=i["couleur"], etat=i["etat"],
             erreur=i.get("erreur", ""), icone=bool(i.get("icone")), etape=app.etape,
-            progression=round(app.progression, 1), cadre=i["entrees"][0]["cadre"] if i["entrees"] else "",
+            progression=round(app.progression, 1), cadre=dict(web="App web", bureau="Logiciel").get(i["entrees"][0]["genre"], "Outil") if i["entrees"] else "",
             actives=self.en_cours(app), creee=i.get("creee", 0))
 
     def detail(self, app: App) -> dict:
         i = app.infos
+        entrees = [habiller(e, i) for e in i["entrees"]]
+        titres = [e["titre"] for e in entrees]
+        for rang, e in enumerate(entrees):  # deux façons d'ouvrir le même programme
+            if e["genre"] == "web" and e["titre"] in titres[:rang]:
+                e["titre"] = titres[rang] = "Version web"
         reglages = i.get("reglages", {})
         return dict(
             self.resume(app), avertissements=i["avertissements"], readme=bool(i.get("readme")),
-            entrees=[{k: e.get(k) for k in ("id", "titre", "genre", "cadre", "formulaire", "compagnon", "exemples")}
-                     for e in i["entrees"]],
+            entrees=[{k: e.get(k) for k in ("id", "titre", "genre", "cadre", "formulaire", "compagnon", "exemples", "verbe")}
+                     for rang, e in enumerate(entrees) if e["titre"] not in titres[:rang]],
             valeurs=i.get("valeurs", {}), env=[dict(c, valeur=reglages.get(c["cle"], c["defaut"])) for c in i["env"]],
             ia=app.utilise_ia, francais=bool(i.get("francais")), depot=i.get("depot", ""), apercu=i.get("apercu", ""), dossier=str(app.dossier))
 
@@ -124,6 +132,7 @@ class Atelier:
         with self.verrou:
             app = installation.importer(
                 archive, nom, [a.infos["couleur"] for a in self.apps.values()], depot)
+            app.infos["francais"] = self.preferences["francais"]
             self.apps[app.id] = app
         self.installer(app)
         return app
@@ -374,6 +383,7 @@ class Requete(BaseHTTPRequestHandler):
                 if not atelier.choisir:
                     raise ErreurJuice("Le sélecteur de fichiers n'est disponible que dans la fenêtre de l'app.")
                 choix = atelier.choisir(str(corps.get("genre")), bool(corps.get("multiple")))
+                atelier.choisis.update(str(Path(c).resolve()) for c in choix)
                 return dict(chemins=choix)
             case ("POST", ["quitter"]):
                 threading.Timer(0.3, atelier.quitter).start()
@@ -406,7 +416,7 @@ class Requete(BaseHTTPRequestHandler):
                 chemin = (app.projet / parametres.get("chemin", "")).resolve()
                 produits = {Path(f["chemin"]).resolve() for (a, _), x in list(atelier.executions.items())
                             if a == app.id for f in x.fichiers}
-                if chemin not in produits and app.projet.resolve() not in chemin.parents:
+                if chemin not in produits and str(chemin) not in atelier.choisis and app.dossier.resolve() / "entrees" != chemin.parent and app.projet.resolve() not in chemin.parents:
                     raise ErreurJuice("Ce fichier n'appartient pas à l'app.")
                 self._fichier(chemin)
                 return NotImplemented

@@ -11,6 +11,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from projets import zipper
+
 CAPTURES = Path(os.environ.get("JUICE_CAPTURES", "captures"))
 PAGE = """<title>Recipe box</title><body style="font:18px sans-serif;padding:40px"><h1>Welcome to your recipe box</h1>
 <p>Add a recipe by clicking the button below.</p><button>Add a new recipe</button></body>"""
@@ -73,10 +75,21 @@ class TestFenetre(unittest.TestCase):
         self.capture("3-traduite")
         page.click("text=Mes apps")
 
+        # Un script devient une vraie app : une zone de dépôt, des boutons, un curseur, et aucune commande.
+        api("importer?nom=pixel-art-main.zip", zipper("pixel-art"))
+        page.wait_for_function("() => [...document.querySelectorAll('.cube')].some(c => /Pixel/.test(c.textContent) && !/%|nstall/.test(c.textContent))",
+                               timeout=120000)
+        page.click(".cube:has-text('Pixel')")
+        page.wait_for_selector("text=Dépose ton image ici", timeout=60000)
+        self.assertEqual(page.locator("input[type=range]").count(), 1)
+        self.assertNotRegex(page.inner_text("main#app"), r"--\w|python|\.py\b")
+        self.capture("4-outil")
+        page.click("text=Mes apps")
+
         page.fill("#requete", "enlever le fond d'une photo")
         page.click("text=Chercher")
         page.wait_for_selector(".fiche, #resultats [role=alert]", timeout=60000)
-        self.capture("4-recherche")
+        self.capture("5-recherche")
 
         api("quitter", b"{}")
         self.assertEqual(self.processus.wait(timeout=30), 0)

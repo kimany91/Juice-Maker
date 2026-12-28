@@ -109,7 +109,7 @@ class TestComplet(unittest.TestCase):
 
     def test_sous_commandes(self):
         entree = self.app("salutations")["entrees"][0]
-        self.assertEqual([s["nom"] for s in entree["formulaire"]["sous"]], ["bye", "hello"])
+        self.assertEqual([s["nom"] for s in entree["formulaire"]["sous"]], ["hello", "bye"])  # l'action montrée sur la page d'abord
         etat = self.lancer("salutations", entree["exemples"][0]["valeurs"], ("termine",))
         self.assertEqual(etat["lignes"][1:3], ["HELLO Bob", "HELLO Bob"])
 

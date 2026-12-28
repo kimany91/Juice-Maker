@@ -17,8 +17,8 @@ Le dernier Setup se trouve dans l'onglet [Actions](../../actions/workflows/setup
 - **Chercher dans tout GitHub**, en français ou en anglais : un thème, un mot-clé, un nom ou l'adresse d'un projet. Les vrais programmes passent avant les tutoriels et les listes de liens.
 - **Installer tout seul** : la bonne version de Python ou de Node.js, les dépendances, les réglages. Chaque projet reste dans son dossier, sans toucher au reste de l'ordinateur.
 - **Lire la page GitHub** pour comprendre comment le logiciel s'utilise : étapes d'installation, exemples et options importantes se retrouvent dans l'interface.
-- **S'adapter au projet** : une app web s'ouvre directement dans la fenêtre, un script devient un formulaire avec des boutons et des choix de fichiers, un jeu ou un logiciel s'ouvre dans sa fenêtre.
-- **Traduire en français** les descriptions, les formulaires et les apps web. La traduction se fait sur l'ordinateur ; le traducteur (300 Mo) s'installe à la première utilisation.
+- **S'adapter au projet** : une app web s'ouvre directement dans la fenêtre, un programme en ligne de commande devient une vraie app (zone où déposer son image, curseurs, boutons, choix en clair, avant/après), un jeu ou un logiciel s'ouvre dans sa fenêtre. Aucune commande n'est affichée.
+- **Traduire en français** les descriptions, les réglages et les apps web, d'office ou app par app. La traduction se fait sur l'ordinateur ; le traducteur (300 Mo) s'installe à la première utilisation.
 - **Se passer de clés** : quand un projet réclame un service d'IA payant, Juice Maker lui fournit une IA gratuite qui tourne sur l'ordinateur (2,7 Go, téléchargée la première fois).
 
 On peut aussi glisser le zip d'un projet dans la fenêtre.
@@ -42,6 +42,7 @@ Python 3.11 ou plus récent suffit, sans dépendance :
 python juice.py                                 # ouvre Juice Maker
 python tests/test_lecture.py                    # tests rapides
 python tests/test_recherche.py
+python tests/test_interface.py
 python tests/test_complet.py                    # installe et lance de vrais projets (internet)
 ```
 

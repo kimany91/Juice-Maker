@@ -49,6 +49,10 @@ def champ(brut: dict) -> dict | None:
         multiple=nargs in ("*", "+") or (isinstance(nargs, int) and nargs > 1) or action == "ajout",
         repete=action == "ajout",
     )
+    if isinstance(nargs, int) and nargs > 1:
+        resultat["cases"] = nargs
+    if brut.get("mini") is not None or brut.get("maxi") is not None:
+        resultat.update(mini=brut.get("mini"), maxi=brut.get("maxi"))
     if action in ("vrai", "faux", "bascule"):
         resultat.update(genre="bascule", requis=False, multiple=False,
                         defaut=bool(defaut) if defaut is not None else action == "faux",
@@ -58,13 +62,19 @@ def champ(brut: dict) -> dict | None:
         resultat.update(genre="entier", compteur=True, multiple=False, defaut=defaut or 0)
         return resultat
 
+    choix = {str(c) for c in brut.get("choix") or []}
+    if not action and not resultat["multiple"] and (isinstance(defaut, bool) and choix <= {"True", "False"}):
+        # « --fp16 True » : un interrupteur comme un autre, mais qui s'écrit avec sa valeur.
+        resultat.update(genre="bascule", requis=False, defaut=defaut, ecrit_valeur=True)
+        return resultat
+
     if brut.get("choix"):
         genre = "choix"
         resultat["choix"] = [str(c) for c in brut["choix"]]
-    elif type_ in ("int", "integer", "IntRange") or (not type_ and isinstance(defaut, int)
-                                                     and not isinstance(defaut, bool)):
+    elif re.search(r"(^|_)int(eger|range)?($|_)", type_, re.I) or (
+            type_ not in ("str", "string") and isinstance(defaut, int) and not re.search("float", type_, re.I)):
         genre = "entier"
-    elif type_ in ("float", "FloatRange") or (not type_ and isinstance(defaut, float)):
+    elif re.search(r"(^|_)float(range)?($|_)", type_, re.I) or (type_ not in ("str", "string") and isinstance(defaut, float)):
         genre = "nombre"
     elif MOTS_SECRETS.search(cle):
         genre = "secret"
@@ -231,7 +241,9 @@ def arguments(formulaire_: dict, valeurs: dict) -> list[str]:
         if c["genre"] == "bascule":
             if valeur is None or bool(valeur) == bool(c["defaut"]):
                 continue
-            if valeur and not c.get("inverse"):
+            if c.get("ecrit_valeur"):
+                options += [c["drapeau"], str(bool(valeur))]
+            elif valeur and not c.get("inverse"):
                 options.append(c["drapeau"])
             elif not valeur and c.get("drapeau_non"):
                 options.append(c["drapeau_non"])

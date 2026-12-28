@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import outils
 from .formulaires import arguments
+from .interface import completer_sorties
 from .ia_locale import ia
 from .installation import GREFFON, App
 from .outils import EXE, ErreurJuice
@@ -104,7 +105,8 @@ class Execution:
             for champ in app.infos["env"]:  # DEEPSEEK_API_KEY, OPENROUTER_API_KEY… : même traitement
                 if champ["cle"].endswith("API_KEY") and not env.get(champ["cle"]):
                     env[champ["cle"]] = "juice-maker"
-        self._valeurs = valeurs
+        # Les fichiers créés sans dossier précis vont là où le programme démarre, puis dans la galerie.
+        self._valeurs = completer_sorties(entree.get("formulaire") or {}, valeurs, self.dossier)
         commande = self._commande(entree, valeurs)
         self.avant = None
         if entree["genre"] in ("formulaire", "console"):
@@ -142,7 +144,7 @@ class Execution:
                 morceau = morceau.replace(cle, valeur)
             commande.append(morceau)
         try:
-            commande += arguments(entree.get("formulaire") or {}, valeurs)
+            commande += arguments(entree.get("formulaire") or {}, self._valeurs)
         except ValueError as erreur:
             raise ErreurJuice(str(erreur)) from erreur
         if entree["genre"] == "web" and entree["commande"][0] == "{juice}":
