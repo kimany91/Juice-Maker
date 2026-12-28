@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-src http:; object-src 'none'; base-uri 'none'">
+<title>Juice Maker</title>
+<link rel="icon" href="/icone.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="accueil" class="ecran">
+  <header class="entete">
+    <h1><img src="/icone.svg" alt="" width="40" height="40">Juice Maker</h1>
+    <button class="bouton plein" id="ajouter" hidden>Ajouter un projet</button>
+  </header>
+  <section id="vide" hidden>
+    <button id="depot" class="depot">
+      <span class="depot-cube" aria-hidden="true"></span>
+      <strong>Dépose ici le zip d'un projet GitHub</strong>
+      <span>ou clique pour le choisir. Juice Maker installe tout et prépare son interface.</span>
+    </button>
+    <p class="astuce">Pour l'obtenir : sur la page GitHub du projet, bouton vert <b>Code</b>, puis <b>Download ZIP</b>.</p>
+  </section>
+  <section id="grille" class="grille" aria-label="Mes apps"></section>
+  <footer class="pied">
+    <span>Une app installée a accès à tes fichiers, comme n'importe quel logiciel. N'ajoute que des projets en qui tu as confiance.</span>
+    <span class="version">v%VERSION%</span>
+  </footer>
+</main>
+<main id="app" class="ecran" hidden></main>
+<div id="cadres" hidden></div>
+<div id="survol" hidden><strong>Lâche le zip, je m'occupe du reste</strong></div>
+<div id="avis" role="status" aria-live="polite"></div>
+<dialog id="dialogue"></dialog>
+<input type="file" id="fichier-zip" accept=".zip" multiple hidden>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

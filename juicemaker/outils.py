@@ -1,0 +1,308 @@
+"""Dossiers de Juice Maker, outils portables (uv, Node) et gestion des processus.
+
+Tout ce que Juice Maker télécharge vit dans un seul dossier (%LOCALAPPDATA%\\JuiceMaker une fois
+installé, la racine du dépôt en développement) :
+    data/outils   uv, Python et Node portables
+    data/cache    caches de téléchargement (partagés entre les apps)
+    apps/<id>     un projet : son code, son environnement, ses modèles
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import platform
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tarfile
+import threading
+import urllib.request
+import zipfile
+from pathlib import Path
+
+WINDOWS = os.name == "nt"
+INSTALLE = bool(getattr(sys, "frozen", False))  # version empaquetée par PyInstaller
+
+
+def _racine() -> Path:
+    if os.environ.get("JUICE_RACINE"):
+        return Path(os.environ["JUICE_RACINE"]).resolve()
+    if INSTALLE and WINDOWS:
+        return Path(os.environ["LOCALAPPDATA"]) / "JuiceMaker"
+    if INSTALLE:
+        return Path.home() / ".juicemaker"
+    return Path(__file__).resolve().parent.parent
+
+
+RACINE = _racine()
+DONNEES = RACINE / "data"
+OUTILS = DONNEES / "outils"
+CACHE = DONNEES / "cache"
+APPS = RACINE / "apps"
+
+EXE = ".exe" if WINDOWS else ""
+SANS_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+_verrou_outils = threading.Lock()
+
+
+class ErreurJuice(Exception):
+    """Erreur dont le message est destiné à être montré tel quel à l'utilisateur."""
+
+
+def preparer_dossiers() -> None:
+    for dossier in (OUTILS, CACHE, APPS):
+        dossier.mkdir(parents=True, exist_ok=True)
+
+
+# --------------------------------------------------------------------------- téléchargements
+
+
+def telecharger(url: str) -> bytes:
+    requete = urllib.request.Request(url, headers={"User-Agent": "juice-maker"})
+    try:
+        with urllib.request.urlopen(requete, timeout=60) as reponse:
+            return reponse.read()
+    except OSError as erreur:
+        raise ErreurJuice(
+            f"Téléchargement impossible ({url}). Vérifie ta connexion internet. Détail : {erreur}"
+        ) from erreur
+
+
+def telecharger_fichier(url: str, cible: Path, continuer=lambda: True, maximum: int = 12 << 30) -> None:
+    """Télécharge un gros fichier directement sur le disque."""
+    cible.parent.mkdir(parents=True, exist_ok=True)
+    partiel = cible.with_name(cible.name + ".partiel")
+    requete = urllib.request.Request(url, headers={"User-Agent": "juice-maker"})
+    try:
+        with urllib.request.urlopen(requete, timeout=60) as reponse, open(partiel, "wb") as f:
+            taille = int(reponse.headers.get("Content-Length") or 0)
+            if taille > min(maximum, shutil.disk_usage(cible.parent).free - 500_000_000):
+                raise ErreurJuice(f"{cible.name} est trop gros pour la place disponible.")
+            while bloc := reponse.read(1 << 20):
+                if not continuer():
+                    raise ErreurJuice("Téléchargement annulé.")
+                f.write(bloc)
+        os.replace(partiel, cible)
+    except OSError as erreur:
+        raise ErreurJuice(f"Téléchargement impossible : {cible.name} ({erreur})") from erreur
+    finally:
+        partiel.unlink(missing_ok=True)
+
+
+def verifier_empreinte(contenu: bytes, attendue: str, nom: str) -> None:
+    if hashlib.sha256(contenu).hexdigest() != attendue.strip().lower():
+        raise ErreurJuice(f"Le fichier {nom} téléchargé est abîmé. Réessaie.")
+
+
+def _architecture() -> str:
+    machine = platform.machine().lower()
+    return "arm64" if machine in ("arm64", "aarch64") else "x64"
+
+
+def uv() -> str:
+    """Chemin de uv, l'outil qui gère Python et les dépendances. Téléchargé si absent."""
+    with _verrou_outils:
+        local = OUTILS / f"uv{EXE}"
+        if local.exists():
+            return str(local)
+        systeme = shutil.which("uv")
+        if systeme:
+            return systeme
+        arch = "aarch64" if _architecture() == "arm64" else "x86_64"
+        if WINDOWS:
+            nom = f"uv-{arch}-pc-windows-msvc.zip"
+        elif sys.platform == "darwin":
+            nom = f"uv-{arch}-apple-darwin.tar.gz"
+        else:
+            nom = f"uv-{arch}-unknown-linux-gnu.tar.gz"
+        base = "https://github.com/astral-sh/uv/releases/latest/download/"
+        contenu = telecharger(base + nom)
+        verifier_empreinte(contenu, telecharger(base + nom + ".sha256").decode().split()[0], nom)
+        OUTILS.mkdir(parents=True, exist_ok=True)
+        if WINDOWS:
+            with zipfile.ZipFile(io.BytesIO(contenu)) as archive:
+                binaire = archive.read(next(n for n in archive.namelist() if n.endswith("uv.exe")))
+        else:
+            with tarfile.open(fileobj=io.BytesIO(contenu)) as archive:
+                membre = next(m for m in archive.getmembers() if m.name.endswith("/uv"))
+                binaire = archive.extractfile(membre).read()
+        local.write_bytes(binaire)
+        local.chmod(0o755)
+        return str(local)
+
+
+def node() -> tuple[Path, Path]:
+    """(node, npm-cli.js) d'un Node portable. Téléchargé à la première app JavaScript."""
+    with _verrou_outils:
+        dossier = OUTILS / "node"
+        if WINDOWS:
+            binaire, npm = dossier / "node.exe", dossier / "node_modules/npm/bin/npm-cli.js"
+        else:
+            binaire, npm = dossier / "bin/node", dossier / "lib/node_modules/npm/bin/npm-cli.js"
+        if binaire.exists() and npm.exists():
+            return binaire, npm
+
+        versions = json.loads(telecharger("https://nodejs.org/dist/index.json"))
+        version = next(v["version"] for v in versions if v.get("lts"))
+        systeme = {"nt": "win"}.get(os.name) or ("darwin" if sys.platform == "darwin" else "linux")
+        racine = f"node-{version}-{systeme}-{_architecture()}"
+        nom = racine + (".zip" if WINDOWS else ".tar.gz")
+        base = f"https://nodejs.org/dist/{version}/"
+        empreintes = telecharger(base + "SHASUMS256.txt").decode()
+        attendue = next(l.split()[0] for l in empreintes.splitlines() if l.endswith("  " + nom))
+        contenu = telecharger(base + nom)
+        verifier_empreinte(contenu, attendue, nom)
+
+        provisoire = OUTILS / "node-provisoire"
+        supprimer_dossier(provisoire)
+        provisoire.mkdir(parents=True)
+        if WINDOWS:
+            with zipfile.ZipFile(io.BytesIO(contenu)) as archive:
+                archive.extractall(chemin_long(provisoire))
+        else:
+            with tarfile.open(fileobj=io.BytesIO(contenu)) as archive:
+                archive.extractall(provisoire, filter="data")
+        supprimer_dossier(dossier)
+        (provisoire / racine).rename(dossier)
+        supprimer_dossier(provisoire)
+        return binaire, npm
+
+
+# --------------------------------------------------------------------------- fichiers
+
+
+def chemin_long(chemin: Path) -> str:
+    """Contourne la limite de 260 caractères des chemins Windows."""
+    if WINDOWS:
+        absolu = str(Path(chemin).resolve())
+        return absolu if absolu.startswith("\\\\") else "\\\\?\\" + absolu
+    return str(chemin)
+
+
+def supprimer_dossier(dossier: Path) -> None:
+    def forcer(fonction, chemin, _info):
+        # Sous Windows, les fichiers en lecture seule (.git…) refusent d'être supprimés.
+        try:
+            os.chmod(chemin, stat.S_IWRITE)
+            fonction(chemin)
+        except OSError:
+            pass
+
+    if dossier.exists():
+        shutil.rmtree(chemin_long(dossier), onerror=forcer)
+
+
+def ecrire_json(chemin: Path, donnees) -> None:
+    """Écriture atomique : une coupure ne laisse jamais un fichier à moitié écrit."""
+    provisoire = chemin.with_suffix(".tmp")
+    provisoire.write_text(json.dumps(donnees, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(provisoire, chemin)
+
+
+def ouvrir_dossier(dossier: Path) -> None:
+    if WINDOWS:
+        os.startfile(dossier)  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(dossier)])
+
+
+# --------------------------------------------------------------------------- processus
+
+
+def port_libre() -> int:
+    with socket.socket() as prise:
+        prise.bind(("127.0.0.1", 0))
+        return prise.getsockname()[1]
+
+
+def port_ouvert(port: int) -> bool:
+    with socket.socket() as prise:
+        prise.settimeout(0.3)
+        return prise.connect_ex(("127.0.0.1", port)) == 0
+
+
+def commande_interne(*arguments: str) -> list[str]:
+    """Commande qui relance Juice Maker pour une tâche annexe (voir principal.py)."""
+    base = [sys.executable] if INSTALLE else [
+        sys.executable, str(Path(__file__).resolve().parent.parent / "juice.py")]
+    return [*base, *arguments]
+
+
+def liberer_environnement() -> None:
+    """Empêche les programmes lancés de charger les DLL embarquées dans Juice Maker."""
+    if INSTALLE and WINDOWS:
+        import ctypes
+
+        ctypes.windll.kernel32.SetDllDirectoryW(None)  # type: ignore[attr-defined]
+
+
+def env_de_base() -> dict[str, str]:
+    env = dict(os.environ)
+    for cle in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "CONDA_PREFIX", "UV_PYTHON", "PORT"):
+        env.pop(cle, None)
+    if INSTALLE:
+        embarque = str(getattr(sys, "_MEIPASS", ""))
+        env["PATH"] = os.pathsep.join(
+            p for p in env.get("PATH", "").split(os.pathsep) if not p.startswith(embarque))
+        for cle in [c for c in env if c.startswith("_PYI") or c.startswith("PYTHONNET")]:
+            env.pop(cle)
+        if "LD_LIBRARY_PATH_ORIG" in env:
+            env["LD_LIBRARY_PATH"] = env.pop("LD_LIBRARY_PATH_ORIG")
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    env.update(
+        PYTHONUNBUFFERED="1",
+        PYTHONUTF8="1",
+        PYTHONIOENCODING="utf-8",
+        UV_CACHE_DIR=str(CACHE / "uv"),
+        UV_PYTHON_INSTALL_DIR=str(OUTILS / "python"),
+        UV_NO_PROGRESS="1",
+        npm_config_cache=str(CACHE / "npm"),
+        npm_config_update_notifier="false",
+        npm_config_fund="false",
+        npm_config_audit="false",
+        NO_COLOR="1",
+    )
+    return env
+
+
+def demarrer(commande: list[str], **options) -> subprocess.Popen:
+    """Lance un processus sans fenêtre noire, dans son propre groupe pour pouvoir tout arrêter."""
+    if WINDOWS:
+        options["creationflags"] = SANS_CONSOLE | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        options["start_new_session"] = True
+    return subprocess.Popen(commande, **options)
+
+
+def tuer(processus: subprocess.Popen) -> None:
+    """Arrête un processus et tous ses enfants."""
+    if WINDOWS:
+        if processus.poll() is None:
+            subprocess.run(
+                ["taskkill", "/PID", str(processus.pid), "/T", "/F"],
+                capture_output=True,
+                creationflags=SANS_CONSOLE,
+            )
+    else:
+        # Le groupe peut survivre à son chef : on le vise même si le parent est déjà fini.
+        for signal_envoye in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(processus.pid, signal_envoye)
+            except (ProcessLookupError, PermissionError):
+                break
+            try:
+                processus.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                continue
+    try:
+        processus.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass

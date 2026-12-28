@@ -1,0 +1,610 @@
+"""Transforme un zip GitHub en app prête à lancer.
+
+Étapes : décompresser, analyser, créer l'environnement, installer les dépendances, puis interroger
+le projet pour construire son interface. Chaque app est entièrement contenue dans apps/<id> :
+    projet/   le code            env/    l'environnement Python
+    cache/    modèles d'IA…      juice.json, journal.txt
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+import unicodedata
+import zipfile
+from pathlib import Path, PurePosixPath
+
+from . import lecture, outils, version_prete
+from .analyse import PAQUETS, analyser, lire_texte
+from .formulaires import champs_depuis_aide, formulaire
+from .ia_locale import SERVICES, ia
+from .outils import APPS, CACHE, EXE, WINDOWS, ErreurJuice
+
+NOMBRE_COULEURS = 8
+SONDE = Path(__file__).with_name("sonde.py")
+
+
+class Annulee(Exception):
+    pass
+
+
+class App:
+    """Une app installée (ou en cours d'installation)."""
+
+    def __init__(self, dossier: Path, infos: dict):
+        self.dossier = dossier
+        self.infos = infos
+        self.etape = ""
+        self.progression = 0.0
+        self.journal: list[str] = []
+        self.annulee = False
+        self.processus: subprocess.Popen | None = None
+        self.verrou = threading.RLock()
+
+    @property
+    def id(self) -> str:
+        return self.dossier.name
+
+    @property
+    def projet(self) -> Path:
+        return self.dossier / "projet"
+
+    @property
+    def env(self) -> Path:
+        return self.dossier / "env"
+
+    @property
+    def bin(self) -> Path:
+        return self.env / ("Scripts" if WINDOWS else "bin")
+
+    @property
+    def python(self) -> Path:
+        return self.bin / f"python{EXE}"
+
+    def enregistrer(self) -> None:
+        with self.verrou:
+            outils.ecrire_json(self.dossier / "juice.json", self.infos)
+
+    def avancer(self, etape: str, progression: float) -> None:
+        if self.annulee:
+            raise Annulee
+        self.etape, self.progression = etape, progression
+        self.noter(f"— {etape}")
+
+    def noter(self, ligne: str) -> None:
+        self.journal.append(ligne)
+        try:
+            with open(self.dossier / "journal.txt", "a", encoding="utf-8") as f:
+                f.write(ligne + "\n")
+        except OSError:
+            pass
+
+    def variables(self) -> dict[str, str]:
+        """Environnement dans lequel tournent l'installation et le projet."""
+        env = outils.env_de_base()
+        chemins = [str(outils.OUTILS)]
+        if any(c["type"] == "node" for c in self.infos.get("composants", [])):
+            chemins.insert(0, str(outils.node()[0].parent))
+        if self.env.exists():
+            chemins.insert(0, str(self.bin))
+            env["VIRTUAL_ENV"] = str(self.env)
+        env["PATH"] = os.pathsep.join([*chemins, env.get("PATH", "")])
+        cache = self.dossier / "cache"
+        env.update(
+            HF_HOME=str(cache / "huggingface"), TORCH_HOME=str(cache / "torch"),
+            XDG_CACHE_HOME=str(cache), MPLCONFIGDIR=str(cache / "matplotlib"),
+            GRADIO_TEMP_DIR=str(cache / "gradio"), GRADIO_ANALYTICS_ENABLED="False",
+            HF_HUB_DISABLE_SYMLINKS_WARNING="1", HF_HUB_DISABLE_TELEMETRY="1",
+        )
+        env.update(self.infos.get("auto", {}))
+        env.update({k: v for k, v in self.infos.get("reglages", {}).items() if v})
+        return env
+
+    @property
+    def utilise_ia(self) -> bool:
+        """Vrai si l'IA locale remplace le service payant (sauf si l'utilisateur a mis sa propre clé)."""
+        return bool(self.infos.get("ia")) and not any(self.infos.get("reglages", {}).get(s) for s in SERVICES)
+
+    def commande(self, *arguments, dossier: Path | None = None, tolerer: bool = False,
+                 variables: dict | None = None) -> tuple[int, str]:
+        """Exécute une commande d'installation en notant tout ce qu'elle affiche."""
+        if self.annulee:
+            raise Annulee
+        arguments = [str(a) for a in arguments]
+        self.noter("$ " + " ".join(arguments))
+        processus = outils.demarrer(
+            arguments, cwd=dossier or self.projet, env={**self.variables(), **(variables or {})},
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.processus = processus
+        lignes = []
+        for brute in processus.stdout:
+            ligne = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", brute.decode("utf-8", "replace")).rstrip()
+            if ligne:
+                lignes.append(ligne)
+                self.noter(ligne)
+                # On ne connaît pas la durée totale : la jauge approche de 88 % sans l'atteindre.
+                if self.progression < 88:
+                    self.progression += (88 - self.progression) * 0.01
+        code = processus.wait()
+        self.processus = None
+        if self.annulee:
+            raise Annulee
+        if code and not tolerer:
+            raise ErreurJuice(expliquer("\n".join(lignes)) or "Une étape de l'installation a échoué.")
+        return code, "\n".join(lignes)
+
+
+# --------------------------------------------------------------------------- messages d'erreur
+
+
+EXPLICATIONS = [
+    (r"No space left|not enough space|ENOSPC|os error 112",
+     "Il n'y a plus assez de place sur le disque."),
+    (r"Microsoft Visual C\+\+ 14|vcvarsall|Unable to find.*cl\.exe|link\.exe",
+     "Une dépendance doit être compilée et il manque les « Microsoft C++ Build Tools ». "
+     "Installe-les depuis visualstudio.microsoft.com, puis relance l'installation."),
+    (r"dns error|ENOTFOUND|ETIMEDOUT|error sending request|Could not resolve host|ECONNRESET",
+     "Le téléchargement a échoué. Vérifie ta connexion internet puis réessaie."),
+    (r"No matching distribution|no version of|not found in the package registry|No solution found",
+     "Les versions demandées par ce projet n'existent plus ou sont incompatibles entre elles."),
+    (r"Failed to build|failed to build|subprocess-exited-with-error",
+     "Une dépendance n'a pas pu être compilée sur cet ordinateur."),
+]
+
+
+def expliquer(texte: str) -> str:
+    return next((message for motif, message in EXPLICATIONS if re.search(motif, texte)), "")
+
+
+# --------------------------------------------------------------------------- décompression
+
+
+def identifiant(nom: str) -> str:
+    base = unicodedata.normalize("NFKD", nom).encode("ascii", "ignore").decode().lower()
+    base = re.sub(r"[^a-z0-9]+", "-", base).strip("-")[:32].strip("-") or "app"
+    candidat, numero = base, 2
+    while (APPS / candidat).exists():
+        candidat, numero = f"{base}-{numero}", numero + 1
+    return candidat
+
+
+def decompresser(archive: Path, destination: Path) -> str:
+    """Extrait un zip et renvoie le nom du dossier racine, que GitHub ajoute toujours.
+
+    Les noms sont contrôlés un par un : un zip piégé ne peut rien écrire hors de destination.
+    """
+    try:
+        with zipfile.ZipFile(archive) as z:
+            membres = []
+            for info in z.infolist():
+                nom = info.filename.replace("\\", "/")
+                parties = PurePosixPath(nom).parts
+                if info.is_dir() or not parties or parties[0] == "__MACOSX":
+                    continue
+                if nom.startswith("/") or ".." in parties or re.match(r"[A-Za-z]:", nom):
+                    raise ErreurJuice("Ce zip contient des chemins dangereux, je refuse de l'ouvrir.")
+                if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                    continue  # lien symbolique
+                if WINDOWS:
+                    parties = tuple(re.sub(r'[<>:"|?*]', "_", p).rstrip(" .") or "_" for p in parties)
+                membres.append((info, parties))
+            if not membres:
+                raise ErreurJuice("Ce zip est vide.")
+            racine = membres[0][1][0]
+            commun = all(len(p) > 1 and p[0] == racine for _, p in membres)
+            place = sum(i.file_size for i, _ in membres)
+            if place > shutil.disk_usage(destination.parent).free:
+                raise ErreurJuice("Il n'y a pas assez de place sur le disque pour ce projet.")
+            for info, parties in membres:
+                cible = destination.joinpath(*(parties[1:] if commun else parties))
+                chemin = outils.chemin_long(cible) if not WINDOWS else "\\\\?\\" + str(cible.absolute())
+                os.makedirs(os.path.dirname(chemin), exist_ok=True)
+                with z.open(info) as source, open(chemin, "wb") as sortie:
+                    shutil.copyfileobj(source, sortie, 1 << 20)
+                if not WINDOWS and (info.external_attr >> 16) & 0o111:
+                    os.chmod(chemin, 0o755)
+            return racine if commun else ""
+    except zipfile.BadZipFile as erreur:
+        raise ErreurJuice("Ce fichier n'est pas un zip valide. Retélécharge-le depuis GitHub.") from erreur
+    except (NotImplementedError, RuntimeError) as erreur:
+        raise ErreurJuice("Ce zip est protégé par mot de passe ou utilise un format inconnu.") from erreur
+
+
+# --------------------------------------------------------------------------- Python
+
+
+ORDRE_PYTHON = ["3.11", "3.10", "3.12", "3.9"]
+
+
+def installer_runtime_msvc(app: App) -> None:
+    """Fournit les DLL Microsoft Visual C++ aux PC neufs qui ne les ont pas (PyTorch, OpenCV… en dépendent)."""
+    systeme = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    base = Path(app.commande(app.python, "-c", "import sys; print(sys.base_prefix)", dossier=app.dossier)[1])
+    if (systeme / "msvcp140.dll").exists() or (base / "msvcp140.dll").exists():
+        return
+    provisoire = app.dossier / "msvc"
+    app.commande(outils.uv(), "pip", "install", "--no-config", "--python", app.python, "--target", provisoire,
+                 "msvc-runtime", tolerer=True)
+    for dll in provisoire.rglob("*.dll"):
+        if not (base / dll.name).exists():
+            shutil.copy2(dll, base / dll.name)
+    outils.supprimer_dossier(provisoire)
+
+
+def creer_env(app: App, version: str) -> None:
+    app.avancer(f"Préparation de Python {version}", max(app.progression, 15))
+    outils.supprimer_dossier(app.env)
+    app.commande(outils.uv(), "venv", "--python", version, "--managed-python", "--no-project",
+                 "--no-config", app.env)
+    # Beaucoup de vieux projets utilisent encore pkg_resources, retiré des setuptools récents.
+    pip_installer(app, ["setuptools<81", "wheel", "pip"])
+    if WINDOWS:
+        installer_runtime_msvc(app)
+
+
+def pip_installer(app: App, arguments: list[str], tolerer=False, dossier=None) -> tuple[int, str]:
+    return app.commande(
+        outils.uv(), "pip", "install", "--no-config", "--python", app.python, *arguments,
+        tolerer=tolerer, dossier=dossier)
+
+
+def nettoyer_requirements(texte: str, avec_git: bool) -> str:
+    """Corrige ce qui bloque souvent : chemins de la machine de l'auteur, dépôts git sans git."""
+    lignes = []
+    for ligne in texte.replace("\x00", "").splitlines():
+        ligne = re.sub(r"\s*@\s*file:\S+", "", ligne)
+        if not avec_git:
+            m = re.match(r"^(\s*)(?:-e\s+)?(?:([\w.\[\],-]+)\s*@\s*)?git\+(https://github\.com/[^@#\s]+)"
+                         r"(?:@([^#\s]+))?(?:#(\S*))?(.*)$", ligne)
+            if m:
+                nom = m[2] or (re.search(r"egg=([\w.-]+)", m[5] or "") or [None, ""])[1]
+                url = f"{m[3].removesuffix('.git')}/archive/{m[4] or 'HEAD'}.zip"
+                ligne = f"{nom} @ {url}{m[6]}" if nom else url + m[6]
+        lignes.append(ligne)
+    return "\n".join(lignes) + "\n"
+
+
+def installer_python(app: App, composant: dict) -> None:
+    dossier = app.projet / composant["dossier"]
+    arguments: list[str] = []
+    for nom in composant["fichiers"]:
+        original = dossier / nom
+        propre = original.with_name(f".juice-{original.name}")
+        propre.write_text(nettoyer_requirements(lire_texte(original), bool(shutil.which("git"))),
+                          encoding="utf-8")
+        arguments += ["-r", propre.relative_to(dossier).as_posix()]
+    arguments += composant["paquets"]
+
+    versions = [composant["python"]]
+    if arguments:
+        # Avec de vieilles versions figées, un autre Python règle souvent le problème.
+        versions += [v for v in ORDRE_PYTHON if v != composant["python"]][:1]
+    reussi = not arguments
+    for version in versions:
+        creer_env(app, version)
+        if not arguments:
+            break
+        app.avancer("Installation des dépendances", 30)
+        # --torch-backend choisit la version de PyTorch adaptée à la carte graphique.
+        code, sortie = pip_installer(app, ["--torch-backend", "auto", *arguments], True, dossier)
+        if code:
+            code, sortie = pip_installer(app, arguments, True, dossier)
+        if not code:
+            composant["python"], reussi = version, True
+            break
+        if re.search(EXPLICATIONS[0][0] + "|" + EXPLICATIONS[2][0], sortie):
+            raise ErreurJuice(expliquer(sortie))
+    if not reussi:
+        creer_env(app, composant["python"])
+        _installer_une_par_une(app, composant, dossier)
+
+    page = app.infos["lecture"]
+    if composant["installable"]:
+        app.avancer("Installation du projet", 80)
+        # « pip install projet[cpu,cli] » dans le README : ces suppléments sont nécessaires.
+        cible = f".[{','.join(page['extras'])}]" if page["extras"] else "."
+        seul = ["--no-deps"] if composant["fichiers"] and not page["extras"] else []
+        code, sortie = pip_installer(app, ["-e", cible, *seul], True, dossier)
+        if code and cible != ".":
+            code, sortie = pip_installer(app, ["-e", "."], True, dossier)
+        commandes = [e for e in app.infos["entrees"] if e["commande"][0].startswith("{bin}")]
+        if code and commandes and not composant["fichiers"]:
+            raise ErreurJuice(expliquer(sortie) or "Le projet n'a pas pu être installé.")
+
+    supplements = sorted({p for e in app.infos["entrees"] for p in e.get("paquets", [])})
+    if supplements:
+        pip_installer(app, supplements, True)
+    suivre_page_github(app, dossier)
+    installer_imports_manquants(app, composant)
+    if composant.get("ffmpeg"):
+        installer_ffmpeg(app)
+
+
+def suivre_page_github(app: App, dossier: Path) -> None:
+    """Fait les étapes supplémentaires que l'auteur décrit : paquets, modèles, données."""
+    page = app.infos["lecture"]
+    paquets = page["paquets"] + [a for f in page["fichiers"] if (dossier / f).is_file() for a in ("-r", f)]
+    if paquets:
+        app.avancer("Suivi des étapes de la page GitHub", max(app.progression, 83))
+        if pip_installer(app, ["--torch-backend", "auto", *paquets], True, dossier)[0]:
+            for paquet in page["paquets"]:
+                pip_installer(app, [paquet], True, dossier)
+    for commande in page["python"]:
+        app.avancer("Téléchargement des données du projet", max(app.progression, 85))
+        if commande[1:2] == ["huggingface_hub.cli.hf"]:
+            pip_installer(app, ["huggingface_hub"], True)
+        app.commande(app.python, *commande, tolerer=True, dossier=dossier)
+    for fichier in page["telechargements"]:
+        cible = dossier / fichier["chemin"]
+        if cible.exists():
+            continue
+        app.avancer(f"Téléchargement de {cible.name}", max(app.progression, 85))
+        try:
+            outils.telecharger_fichier(fichier["url"], cible, continuer=lambda: not app.annulee)
+        except ErreurJuice as erreur:
+            app.noter(str(erreur))
+
+
+def _installer_une_par_une(app: App, composant: dict, dossier: Path) -> None:
+    """Dernier recours : installe ce qui peut l'être et signale le reste."""
+    app.avancer("Certaines versions sont introuvables, j'installe ce qui peut l'être", 45)
+    lignes = list(composant["paquets"])
+    options: list[str] = []
+    for nom in composant["fichiers"]:
+        for ligne in lire_texte((dossier / nom).with_name(f".juice-{Path(nom).name}")).splitlines():
+            ligne = re.sub(r"(^|\s)#.*$", "", ligne).strip()
+            if re.match(r"--(extra-index-url|index-url|find-links)", ligne):
+                options += re.split(r"[\s=]+", ligne, maxsplit=1)
+            elif ligne and not ligne.startswith("-"):
+                lignes.append(ligne)
+    echecs = []
+    for ligne in lignes:
+        if pip_installer(app, [*options, ligne], True, dossier)[0]:
+            nom = re.match(r"[\w.-]+(\[[^\]]*\])?", ligne)
+            libre = nom[0] if nom and "@" not in ligne and "://" not in ligne else ""
+            if not libre or pip_installer(app, [*options, libre], True, dossier)[0]:
+                echecs.append(libre or ligne)
+    if lignes and len(echecs) == len(lignes):
+        raise ErreurJuice(expliquer("\n".join(app.journal[-400:])) or
+                          "Aucune dépendance n'a pu être installée.")
+    if echecs:
+        app.infos["avertissements"].append(
+            "Non installé : " + ", ".join(echecs) + ". L'app peut marcher sans, ou pas entièrement.")
+
+
+def installer_imports_manquants(app: App, composant: dict) -> None:
+    """Compare les imports du code à ce qui est réellement installé."""
+    noms = composant.get("imports") or []
+    if not noms:
+        return
+    code = ("import importlib.util as u,sys\n"
+            "for n in sys.argv[1:]:\n"
+            "    try: ok=u.find_spec(n)\n"
+            "    except Exception: ok=True\n"
+            "    print('' if ok else 'MANQUE:'+n)")
+    _, sortie = app.commande(app.python, "-c", code, *noms, tolerer=True, dossier=app.dossier)
+    manquants = re.findall(r"^MANQUE:(\S+)$", sortie, re.M)
+    if not manquants:
+        return
+    app.avancer("Ajout des dépendances oubliées", max(app.progression, 82))
+    paquets = [PAQUETS.get(n, n) for n in manquants]
+    if pip_installer(app, ["--torch-backend", "auto", *paquets], True)[0]:
+        for paquet in paquets:
+            pip_installer(app, [paquet], True)
+
+
+def installer_ffmpeg(app: App) -> None:
+    if shutil.which("ffmpeg") or (app.bin / f"ffmpeg{EXE}").exists():
+        return
+    app.avancer("Ajout de FFmpeg", max(app.progression, 85))
+    code, _ = pip_installer(app, ["imageio-ffmpeg"], True)
+    if not code:
+        _, sortie = app.commande(app.python, "-c",
+                                 "import imageio_ffmpeg as i; print('FF:' + i.get_ffmpeg_exe())", tolerer=True)
+        chemin = re.search(r"^FF:(.+)$", sortie, re.M)
+        if chemin:
+            shutil.copy2(chemin[1].strip(), app.bin / f"ffmpeg{EXE}")
+
+
+# --------------------------------------------------------------------------- Node
+
+
+def installer_node(app: App, composant: dict) -> None:
+    app.avancer("Préparation de Node.js", max(app.progression, 20))
+    node, npm = outils.node()
+    dossier = app.projet / composant["dossier"]
+    app.avancer("Installation des dépendances", max(app.progression, 30))
+    gestionnaire = composant["gestionnaire"]
+    if gestionnaire == "npm":
+        code, sortie = app.commande(node, npm, "install", "--include=dev", dossier=dossier, tolerer=True)
+        if code:
+            code, sortie = app.commande(node, npm, "install", "--include=dev", "--legacy-peer-deps",
+                                        dossier=dossier, tolerer=True)
+    else:
+        paquet = gestionnaire if "@" in gestionnaire else {"pnpm": "pnpm@10", "yarn": "yarn@1"}[gestionnaire]
+        if re.match(r"yarn@[2-9]", paquet):  # Yarn moderne n'est pas distribué sous le nom « yarn »
+            paquet = "@yarnpkg/cli-dist" + paquet[4:]
+        code, sortie = app.commande(node, npm, "exec", "--yes", f"--package={paquet}", "--",
+                                    gestionnaire.split("@")[0], "install", dossier=dossier, tolerer=True)
+        if code:
+            code, sortie = app.commande(node, npm, "install", "--include=dev", "--legacy-peer-deps",
+                                        dossier=dossier, tolerer=True)
+    if code:
+        raise ErreurJuice(expliquer(sortie) or "Les dépendances JavaScript n'ont pas pu être installées.")
+    if composant.get("compiler"):
+        app.avancer("Compilation du projet", max(app.progression, 80))
+        app.commande(node, npm, "run", "build", dossier=dossier, tolerer=True)
+
+
+# --------------------------------------------------------------------------- réglages automatiques
+
+
+def preparer_env(app: App) -> None:
+    """Remplit tout seul les réglages attendus par le projet, pour n'avoir rien à demander."""
+    auto = app.infos.setdefault("auto", {})
+    for champ in app.infos["env"]:
+        if champ["interne"]:
+            auto.setdefault(champ["cle"], secrets.token_hex(32))
+        elif champ["defaut"]:
+            auto.setdefault(champ["cle"], champ["defaut"])
+    modele = app.infos.get("env_modele")
+    if not modele:
+        return
+    cible = (app.projet / modele).with_name(".env")
+    if not cible.exists():
+        lignes = []
+        for ligne in lire_texte(app.projet / modele).splitlines():
+            cle = re.sub(r"^\s*export\s+", "", ligne).split("=")[0].strip()
+            interne = any(c["cle"] == cle and c["interne"] for c in app.infos["env"])
+            lignes.append(f"{cle}={auto[cle]}" if interne else ligne)
+        cible.write_text("\n".join(lignes) + "\n", encoding="utf-8")
+
+
+def installer_ia(app: App) -> None:
+    if ia.installee():
+        return
+    app.avancer("Installation d'une IA gratuite sur ton PC (2,7 Go, une seule fois)", 5)
+
+    def progres(part: float) -> None:
+        if app.annulee:
+            raise Annulee
+        app.progression = 5 + 83 * part
+
+    try:
+        ia.installer(progres)
+    except ErreurJuice as erreur:
+        # L'app s'installe quand même : elle peut servir à autre chose, ou avec une clé.
+        app.noter(str(erreur))
+        app.infos["avertissements"].append(f"Non installé : l'IA locale. {erreur}")
+
+
+# --------------------------------------------------------------------------- interface
+
+
+def sonder(app: App) -> None:
+    """Demande au projet installé quelles options il accepte, pour créer son formulaire."""
+    a_sonder = [e for e in app.infos["entrees"] if e.get("sonde")]
+    for rang, entree in enumerate(a_sonder):
+        app.avancer("Création de l'interface", 89 + 9 * rang / len(a_sonder))
+        sonde = entree["sonde"]
+        dossier = app.projet / app.infos["composants"][entree["composant"]]["dossier"]
+        env = app.variables()
+        env["PYTHONPATH"] = str(dossier)
+        resultat = app.dossier / "sonde.json"
+        resultat.unlink(missing_ok=True)
+        if sonde["mode"] == "aide":
+            commande = [str(outils.node()[0]) if m == "{node}" else m.replace("{projet}", str(app.projet))
+                        for m in entree["commande"]] + ["--help"]
+        else:
+            commande = [str(app.python), str(SONDE), str(resultat), sonde["mode"], sonde["cible"]]
+        sortie = app.dossier / "sonde.txt"
+        with open(sortie, "wb") as f:
+            processus = outils.demarrer(commande, cwd=dossier, env=env, stdin=subprocess.DEVNULL,
+                                        stdout=f, stderr=subprocess.STDOUT)
+            app.processus = processus
+            try:
+                # Importer PyTorch et compagnie peut prendre du temps la première fois.
+                processus.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                pass
+            outils.tuer(processus)
+            app.processus = None
+        texte = lire_texte(sortie)
+        sortie.unlink(missing_ok=True)
+        if resultat.exists():
+            entree["formulaire"] = formulaire(json.loads(resultat.read_text(encoding="utf-8")))
+            resultat.unlink()
+            app.noter(f"Interface de {entree['titre']} : options lues dans le programme")
+        elif sonde["mode"] == "aide" and re.search(r"usage|options", texte, re.I):
+            entree["formulaire"] = champs_depuis_aide(texte)
+        else:
+            app.noter(f"Interface de {entree['titre']} : options lues dans le code\n{texte[-1500:]}")
+    page = lecture.page_github(app.projet)
+    for entree in app.infos["entrees"]:
+        lecture.adapter(entree, page)
+
+
+def installer(app: App) -> None:
+    """Installe (ou réinstalle) une app déjà décompressée et analysée."""
+    app.annulee = False
+    app.infos.update(etat="installation", erreur="")
+    app.enregistrer()
+    debut = time.time()
+    try:
+        if app.infos.get("langage") and app.infos.get("depot"):
+            app.avancer("Recherche d'une version prête sur GitHub", 20)
+            trouve = version_prete.recuperer(app.infos["depot"], app.projet, decompresser)
+            if trouve:
+                app.infos.update(composants=[trouve[0]], entrees=trouve[1])
+        composants = app.infos["composants"]
+        if not composants:
+            langage = app.infos.get("langage")
+            raise ErreurJuice(
+                f"Ce projet est écrit en {langage} et doit être compilé, et son auteur "
+                "ne propose pas de version prête pour ton ordinateur." if langage else
+                "Je n'ai trouvé aucun programme à lancer dans ce zip. C'est peut-être une bibliothèque "
+                "ou une simple collection de fichiers.")
+        app.infos["avertissements"] = [
+            a for a in app.infos["avertissements"] if not a.startswith("Non installé")]
+        for composant in composants:
+            if composant["type"] == "python":
+                installer_python(app, composant)
+            elif composant["type"] == "node":
+                installer_node(app, composant)
+        preparer_env(app)
+        if app.utilise_ia:
+            installer_ia(app)
+        sonder(app)
+        for entree in app.infos["entrees"]:
+            for etape in entree.get("preparation", []):
+                app.commande(*[a.replace("{python}", str(app.python)) for a in etape], tolerer=True,
+                             dossier=app.projet / composants[entree["composant"]]["dossier"])
+        app.infos.update(etat="prete", emplacement=str(app.dossier))
+        app.progression, app.etape = 100, "Prête"
+        app.noter(f"Terminé en {time.time() - debut:.0f} s")
+    except Annulee:
+        return
+    except ErreurJuice as erreur:
+        app.infos.update(etat="echec", erreur=str(erreur))
+        app.noter(f"ÉCHEC : {erreur}")
+    except Exception as erreur:  # noqa: BLE001 - l'utilisateur doit toujours voir une réponse
+        app.infos.update(etat="echec", erreur=f"Erreur inattendue : {erreur}")
+        app.noter(f"ÉCHEC : {erreur!r}")
+    app.enregistrer()
+
+
+def importer(archive: Path, nom_fichier: str, couleurs_prises=()) -> App:
+    """Crée une app à partir d'un zip. L'installation elle-même se fait ensuite avec installer()."""
+    nom = re.sub(r"(\s*\(\d+\))?\.zip$", "", Path(nom_fichier).name, flags=re.I)
+    dossier = APPS / identifiant(re.sub(r"-(main|master)$", "", nom))
+    projet = dossier / "projet"
+    projet.mkdir(parents=True)
+    try:
+        racine = decompresser(archive, projet)
+        analyse = analyser(projet, nom if not racine or len(racine) < 3 else racine)
+    except BaseException:
+        outils.supprimer_dossier(dossier)
+        raise
+    page = lecture.page_github(projet)
+    analyse.update(lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
+                   apercu=lecture.apercu(page, projet), depot=lecture.depot(page, analyse["nom"]))
+    # La couleur la moins utilisée, pour que les cubes voisins se distinguent.
+    couleur = min(range(NOMBRE_COULEURS), key=lambda c: (list(couleurs_prises).count(c), c))
+    app = App(dossier, dict(analyse, etat="installation", erreur="", reglages={}, valeurs={},
+                            couleur=couleur, creee=time.time()))
+    app.enregistrer()
+    return app
+
+
+def installer_paquet(app: App, module: str) -> bool:
+    """Réparation : ajoute la dépendance qui manquait au lancement."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", module):
+        return False
+    racine = module.split(".")[0]
+    return pip_installer(app, ["--torch-backend", "auto", PAQUETS.get(racine, racine)], True)[0] == 0
