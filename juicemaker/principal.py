@@ -81,6 +81,22 @@ def activer_traduction_des_pages():
     EdgeChrome.on_webview_ready = pret
 
 
+def taille_fenetre() -> tuple[int, int]:
+    """1240 x 820, ou moins sur un petit écran (hors barre des tâches, zoom de Windows compris)."""
+    largeur, hauteur = 1240, 820
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+
+        zone = wintypes.RECT()
+        utilisateur = ctypes.windll.user32  # type: ignore[attr-defined]
+        if utilisateur.SystemParametersInfoW(0x30, 0, ctypes.byref(zone), 0):
+            zoom = utilisateur.GetDpiForSystem() / 96
+            largeur = min(largeur, int((zone.right - zone.left) / zoom) - 40)
+            hauteur = min(hauteur, int((zone.bottom - zone.top) / zoom) - 40)
+    return largeur, hauteur
+
+
 def fenetre_native(atelier: serveur.Atelier, adresse: str) -> bool:
     try:
         import webview
@@ -91,7 +107,9 @@ def fenetre_native(atelier: serveur.Atelier, adresse: str) -> bool:
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
     if os.environ.get("JUICE_PORT_ESSAI"):  # tests/test_fenetre.py pilote la vraie fenêtre
         webview.settings["REMOTE_DEBUGGING_PORT"] = int(os.environ["JUICE_PORT_ESSAI"])
-    fenetre = webview.create_window(TITRE, adresse, width=1240, height=820, min_size=(760, 560),
+    largeur, hauteur = taille_fenetre()
+    fenetre = webview.create_window(TITRE, adresse, width=largeur, height=hauteur,
+                                    min_size=(min(760, largeur), min(560, hauteur)),
                                     background_color="#F3F6F0", text_select=True)
 
     def choisir(genre: str, multiple: bool) -> list[str]:

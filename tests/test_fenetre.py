@@ -52,8 +52,7 @@ class TestFenetre(unittest.TestCase):
         page.wait_for_selector("#requete", timeout=30000)
         self.capture("1-accueil")
 
-        journal = (self.dossier / "data/juice-maker.log").read_text("utf-8")
-        adresse, jeton = json.loads(next(li for li in journal.splitlines() if '"adresse"' in li))["adresse"].split("/#")
+        adresse, jeton = page.evaluate("[location.origin, sessionStorage.getItem('jeton')]")
         zip_ = io.BytesIO()
         with zipfile.ZipFile(zip_, "w") as archive:
             archive.writestr("recipe-box-main/index.html", PAGE)
