@@ -25,7 +25,7 @@ def main() -> None:
         return servir_dossier(int(sys.argv[2]), sys.argv[3])
 
     outils.preparer_dossiers()
-    if INSTALLE and sys.stdout is None:
+    if INSTALLE:
         # Pas de console dans la version installée : les messages vont dans un fichier.
         sys.stdout = sys.stderr = open(outils.DONNEES / "juice-maker.log", "w", encoding="utf-8", buffering=1)
     outils.liberer_environnement()
@@ -89,6 +89,8 @@ def fenetre_native(atelier: serveur.Atelier, adresse: str) -> bool:
 
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+    if os.environ.get("JUICE_PORT_ESSAI"):  # tests/test_fenetre.py pilote la vraie fenêtre
+        webview.settings["REMOTE_DEBUGGING_PORT"] = int(os.environ["JUICE_PORT_ESSAI"])
     fenetre = webview.create_window(TITRE, adresse, width=1240, height=820, min_size=(760, 560),
                                     background_color="#F3F6F0", text_select=True)
 

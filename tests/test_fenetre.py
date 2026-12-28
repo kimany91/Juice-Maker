@@ -24,7 +24,7 @@ class TestFenetre(unittest.TestCase):
         CAPTURES.mkdir(exist_ok=True)
         self.dossier = Path(tempfile.mkdtemp(prefix="juice fenetre "))
         self.processus = subprocess.Popen([os.environ["JUICE_EXE"]], env={
-            **os.environ, "JUICE_RACINE": str(self.dossier), "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9333"})
+            **os.environ, "JUICE_RACINE": str(self.dossier), "JUICE_PORT_ESSAI": "9333"})
         self.addCleanup(self.processus.kill)
         self.addCleanup(lambda: print((self.dossier / "data/juice-maker.log").read_text("utf-8", "replace")[-3000:]))
         self.pilote = sync_playwright().start()
@@ -36,6 +36,7 @@ class TestFenetre(unittest.TestCase):
                 break
             except Exception:
                 if time.time() > limite:
+                    self.capture("0-echec")
                     raise
                 time.sleep(1)
         self.page = self.navigateur.contexts[0].pages[0]
@@ -43,7 +44,7 @@ class TestFenetre(unittest.TestCase):
     def capture(self, nom):
         from PIL import ImageGrab
 
-        self.page.wait_for_timeout(600)
+        time.sleep(0.8)
         ImageGrab.grab().save(CAPTURES / f"{nom}.png")
 
     def test_parcours(self):
