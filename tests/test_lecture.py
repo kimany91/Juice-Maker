@@ -114,22 +114,49 @@ class TestAnalyse(Base):
     def test_serveurs_exiges(self):
         from juicemaker.lecture import serveurs_exiges
         base = PROJETS["avec-serveur"]
-        self.assertEqual(serveurs_exiges(self.projet(base, "s1")), "PostgreSQL et Milvus")
-        self.assertEqual(serveurs_exiges(self.projet({f"src/{k}": v for k, v in base.items()}, "s2")), "PostgreSQL et Milvus")
+        self.assertEqual(serveurs_exiges(self.projet(base, "s1")), "Milvus")
+        self.assertEqual(serveurs_exiges(self.projet({f"src/{k}": v for k, v in base.items()}, "s2")), "Milvus")
         self.assertEqual(serveurs_exiges(self.projet({**base, "conf.py": "URL = 'sqlite:///a.db'\n"}, "s3")), "")
-        self.assertEqual(serveurs_exiges(self.projet({**base, "requirements.txt": "flask\n# psycopg2\n"}, "s4")), "")
+        self.assertEqual(serveurs_exiges(self.projet({**base, "requirements.txt": "flask\n# pymilvus\n"}, "s4")), "")
+
+    def test_besoin_de_postgresql(self):
+        from juicemaker.bases import besoin, scripts_sql
+        def lire(nom, **fichiers):
+            return besoin(self.projet({f.replace("__", "."): t for f, t in fichiers.items()}, nom))
+        pilote = "sqlalchemy\nasyncpg\n"
+        b = lire("p1", **{"requirements.txt": pilote, "app.py": "import os\nurl = os.environ['DATABASE_URL']\n",
+                          ".env.example": "DATABASE_URL=postgresql+asyncpg://moi:${PASSE:-secret}@db:5432/ma-base?sslmode=require&x=1\nREDIS_URL=redis://a\n"})
+        self.assertEqual(b["variables"]["DATABASE_URL"], "postgresql+asyncpg://moi:secret@127.0.0.1:{port}/ma-base?x=1")
+        self.assertIn(["moi", "ma-base"], b["bases"])
+        self.assertEqual((b["port"], "REDIS_URL" in b["variables"]), (0, False))
+        # Rien n'est donné : on devine le bon langage, et un port écrit en dur est gardé.
+        b = lire("p2", **{"requirements.txt": pilote, "app.py": "import os\nurl = os.environ['DATABASE_URL']\n"})
+        self.assertEqual(b["variables"]["DATABASE_URL"], "postgresql+asyncpg://postgres:postgres@127.0.0.1:{port}/app")
+        b = lire("p3", **{"requirements.txt": "psycopg2\n", "app.py": "c = connect('postgresql://jo:x@localhost:5433/jeu')\n"})
+        self.assertEqual((b["port"], b["bases"][0]), (5433, ["jo", "jeu"]))
+        b = lire("p4", **{"requirements.txt": "psycopg2\n", "app.py": "c = psycopg2.connect(host='localhost', database='stock', user='jo')\n"})
+        self.assertIn(["jo", "stock"], b["bases"])
+        b = lire("p5", **{"package.json": '{"dependencies": {"pg": "^8"}}', "compose.yml": "services:\n  db:\n    image: postgres:16\n    environment:\n"
+                          "      - POSTGRES_USER=u\n      POSTGRES_DB: d\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n", "a.js": "process.env.DB_HOST; process.env.MONGO_DB_HOST"})
+        self.assertEqual({k: b["variables"].get(k) for k in ("DB_HOST", "MONGO_DB_HOST", "POSTGRES_DB", "POSTGRES_PASSWORD")},
+                         {"DB_HOST": "127.0.0.1", "MONGO_DB_HOST": None, "POSTGRES_DB": "d", "POSTGRES_PASSWORD": "postgres"})
+        # Il sait se passer de serveur, ou n'a pas de quoi s'y connecter.
+        for nom, fichiers in dict(n1={"requirements.txt": "psycopg2\n", "app.py": "connect('sqlite:///a.db')\n"}, n2={"requirements.txt": "flask\n", "app.py": "connect('postgresql://a@b/c')\n"},
+                                  n3={"requirements.txt": "psycopg2\n", ".env.example": "DATABASE_URL=sqlite:///a.db\n", "app.py": "connect()\n"}).items():
+            self.assertIsNone(besoin(self.projet(fichiers, nom)), nom)
+        self.assertEqual([f.name for f in scripts_sql(self.projet({"db/schema.sql": "CREATE TABLE a (id int);", "mysql/init.sql": "CREATE TABLE b (id int AUTO_INCREMENT);"}, "s9"))], ["schema.sql"])
 
     def test_panne_de_l_app_faite_pour_linux(self):
         import types
         from juicemaker.execution import Execution
         def panne(projet, fin):
-            faux = types.SimpleNamespace(lignes=[fin], app=types.SimpleNamespace(projet=projet, infos={}))
+            faux = types.SimpleNamespace(lignes=[fin], base=None, app=types.SimpleNamespace(projet=projet, infos={}))
             return Execution._diagnostiquer(faux)
         simple, serveur = self.projet({"a.py": "1\n"}, "l1"), self.projet(PROJETS["avec-serveur"], "l2")
         erreur = "NameError: name 'BaseApplication' is not defined"
         self.assertIn("Linux", panne(simple, erreur)["message"])
         self.assertIn("Linux", panne(simple, "ModuleNotFoundError: No module named 'fcntl'")["message"])
-        self.assertIn("PostgreSQL et Milvus", panne(serveur, erreur)["message"])
+        self.assertIn("Milvus", panne(serveur, erreur)["message"])
         self.assertEqual(panne(serveur, "ModuleNotFoundError: No module named 'six'")["reparation"], "paquet")
 
     def test_apps_fournies(self):

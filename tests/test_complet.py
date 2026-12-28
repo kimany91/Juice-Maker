@@ -150,8 +150,34 @@ class TestComplet(unittest.TestCase):
     def test_serveur_exige_annonce_avant_d_installer(self):
         detail = self.api("apps/avec-serveur")
         self.assertEqual(detail["etat"], "echec")
-        self.assertIn("PostgreSQL et Milvus", detail["erreur"])
+        self.assertIn("Milvus", detail["erreur"])
         self.assertFalse((self.dossier / "apps/avec-serveur/env").exists())
+
+    def test_postgresql_fourni(self):
+        self.assertEqual([c["cle"] for c in self.app("visites")["env"]], [])  # rien à régler
+        comptes = []
+        for _ in range(2):
+            etat = self.lancer("visites", jusqua=("pret",))
+            nom, avant = OUVREUR.open(etat["url"], timeout=30).read().decode().split()
+            self.assertEqual(nom, "été")
+            comptes.append(int(avant))
+            self.api("apps/visites/arreter", {})
+        self.assertGreater(comptes[1], comptes[0])  # les données sont restées
+        self.assertEqual(self.api("apps/visites/supprimer", {}), {"ok": True})
+        self.assertFalse((self.dossier / "apps/visites").exists())
+
+    def test_postgresql_pour_node(self):
+        etat = self.lancer("carnet", jusqua=("pret",))
+        self.assertEqual(OUVREUR.open(etat["url"], timeout=30).read().decode(), "carnet : prêt")
+        self.api("apps/carnet/arreter", {})
+
+    def test_postgresql_nom_impossible_a_deviner(self):
+        for _ in range(4):
+            etat = self.lancer("boutique")
+            if etat["etat"] == "termine":
+                break
+            self.assertEqual((etat["panne"] or {}).get("reparation"), "relancer", etat["lignes"])
+        self.assertIn("ouvert par marchand", "\n".join(etat["lignes"]))
 
     def test_whereme_fournie_avec_juice_maker(self):
         self.assertEqual((self.app("whereme")["nom"], self.app("whereme")["cadre"]), ("WhereMe", "JuiceMaker"))

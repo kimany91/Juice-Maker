@@ -22,6 +22,7 @@ Le dernier Setup se trouve dans l'onglet [Actions](../../actions/workflows/setup
 - **Se passer de clés** : quand un projet réclame un service d'IA payant, Juice Maker lui fournit une IA gratuite qui tourne sur l'ordinateur (2,7 Go, téléchargée la première fois).
 
 - **WhereMe est fournie d'office** : elle cherche les comptes publics ouverts à ton pseudo et les sites qui ont repris ta photo. Elle ne reconnaît pas les visages, volontairement.
+- **PostgreSQL est fourni** aux projets qui rangent leurs données dedans : téléchargé une fois, réglé tout seul, avec des données séparées dans le dossier de chaque app.
 
 On peut aussi glisser le zip d'un projet dans la fenêtre.
 

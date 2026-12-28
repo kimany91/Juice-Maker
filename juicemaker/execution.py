@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import lecture, outils
+from . import bases, lecture, outils
 from .analyse import lire_texte
 from .formulaires import arguments
 from .interface import completer_sorties
@@ -73,6 +73,8 @@ def photographier(racine: Path) -> dict[str, tuple[int, int]]:
 PANNES = [
     (r"name 'BaseApplication' is not defined|No module named '(?:fcntl|pwd|grp|resource|termios|pty)'",
      "Ce projet est fait pour Linux : il utilise une fonction qui n'existe pas dans Windows. Le réinstaller n'y changera rien.", "remplacer"),
+    (r'(?i)(?:relation|table) ["`]([\w.]+)["`] does not exist', "La base de données est là, mais il manque la table « {0} ». Le projet la crée peut-être avec une commande à part, "
+     "décrite dans son mode d'emploi.", ""),
     (r"(?i)(?:psycopg|pymysql|mysql|pymongo|milvus|sqlalchemy|asyncpg)[\s\S]{0,1500}(?:connection refused|10061|could not connect|fail(?:ed)? connecting)",
      "Ce projet cherche une base de données qui n'est pas installée sur ce PC. Juice Maker ne sait pas la fournir.", "remplacer"),
     (r"429 (?:Client Error: )?Too Many Requests", "Le site des modèles refuse pour l'instant : trop de demandes. Attends quelques minutes, puis relance l'app.", ""),
@@ -127,6 +129,8 @@ def site_change(fin: str, projet: Path, date: str = "") -> str:
 class Execution:
     """Un lancement d'une entrée d'une app."""
 
+    base: bases.Base | None = None
+
     def __init__(self, app: App, entree: dict, valeurs: dict, adresse_ia: str = ""):
         self.app, self.entree = app, entree
         self.lignes: list[str] = [""]
@@ -151,6 +155,17 @@ class Execution:
         # On garde le port habituel du projet s'il est libre : certains le supposent en dur.
         libre = habituel and not outils.port_ouvert(habituel)
         self.port = habituel if libre else outils.port_libre()
+        self.base = bases.prendre(app)
+        try:
+            self._demarrer(app, entree, valeurs, composant, adresse_ia)
+        except BaseException:
+            bases.rendre(self.base)
+            raise
+
+    def _demarrer(self, app: App, entree: dict, valeurs: dict, composant: dict, adresse_ia: str) -> None:
+        self._ajouts = self.base.ajouts if self.base else 0
+        if self.base:
+            bases.accorder_env(app)
         env = app.variables()
         env["PYTHONPATH"] = os.pathsep.join(
             str(p) for p in (GREFFON, self.dossier, self.dossier / "src") if p.is_dir())
@@ -264,9 +279,14 @@ class Execution:
         finally:
             self.url = ""
             self.etat = "arrete" if self.arret_demande else "erreur" if self.code else "termine"
+            bases.rendre(self.base)
 
     def _diagnostiquer(self) -> dict | None:
         fin = "\n".join(self.lignes[-120:])
+        if self.base:
+            self.base.completer()
+            if self.base.ajouts > self._ajouts:
+                return dict(message="Il manquait un nom dans la base de données. Je viens de l'ajouter : relance l'app.", reparation="relancer", detail="")
         if message := site_change(fin, self.app.projet, self.app.infos.get("date", "")):
             return dict(message=message, reparation="remplacer", detail="")
         serveurs = lecture.serveurs_exiges(self.app.projet)
@@ -275,6 +295,8 @@ class Execution:
             if trouve and not (serveurs and reparation in ("", "remplacer")):
                 detail = next((g for g in trouve.groups() if g), "") if trouve.groups() else ""
                 return dict(message=message.format(detail), reparation=reparation, detail=detail)
+        if not self.app.infos.get("base") and re.search(r"(?i)postgres|psycopg|asyncpg|5432|prisma", fin) and bases.besoin(self.app.projet):
+            return dict(message="Ce projet range ses données dans PostgreSQL. Juice Maker sait maintenant le fournir : réinstalle l'app.", reparation="reinstaller", detail="")
         if serveurs:
             return dict(message=f"Ce projet a besoin de {serveurs} : à installer et à régler à part, Juice Maker ne le fait pas. "
                                 "Le relancer n'y changera rien.", reparation="remplacer", detail="")

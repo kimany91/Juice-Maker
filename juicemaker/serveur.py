@@ -18,7 +18,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, installation, lecture, outils
+from . import __version__, bases, installation, lecture, outils
 from .analyse import lire_texte
 from .execution import Execution
 from .ia_locale import ia
@@ -120,12 +120,12 @@ class Atelier:
         for rang, e in enumerate(entrees):  # deux façons d'ouvrir le même programme
             if e["genre"] == "web" and e["titre"] in titres[:rang]:
                 e["titre"] = titres[rang] = "Version web"
-        reglages = i.get("reglages", {})
+        reglages, fournis = i.get("reglages", {}), (i.get("base") or {}).get("variables", {})  # Juice Maker fournit la base
         return dict(
             self.resume(app), avertissements=i["avertissements"], readme=bool(i.get("readme")),
             entrees=[{k: e.get(k) for k in ("id", "titre", "genre", "cadre", "formulaire", "compagnon", "exemples", "verbe")}
                      for rang, e in enumerate(entrees) if e["titre"] not in titres[:rang]],
-            valeurs=i.get("valeurs", {}), env=[dict(c, valeur=reglages.get(c["cle"], c["defaut"])) for c in i["env"]],
+            valeurs=i.get("valeurs", {}), env=[dict(c, valeur=reglages.get(c["cle"], c["defaut"])) for c in i["env"] if c["cle"] not in fournis],
             compte=i.get("compte", ""), gratuit=i.get("gratuit", ""), ia=app.utilise_ia, francais=bool(i.get("francais")), depot=i.get("depot", ""), apercu=i.get("apercu", ""), dossier=str(app.dossier))
 
     # ---------------------------------------------------------------- actions
@@ -169,7 +169,7 @@ class Atelier:
         with self.verrou:
             cle = (app.id, entree["id"])
             ancienne = self.executions.get(cle)
-            if ancienne and ancienne.en_cours:
+            if ancienne and ancienne.en_cours and not ancienne.arret_demande:
                 return ancienne
             if entree.get("compagnon"):
                 compagnon = self.entree(app, entree["compagnon"])
@@ -184,12 +184,15 @@ class Atelier:
         for (a, e), execution in list(self.executions.items()):
             if (app is None or a == app.id) and (entree is None or e == entree):
                 execution.arreter()
+        if app is None:  # Juice Maker se ferme
+            bases.fermer()
 
     def supprimer(self, app: App) -> None:
         app.annulee = True
         self.arreter(app)
         if app.processus:
             outils.tuer(app.processus)
+        bases.fermer(app.dossier)
         for cle in [c for c in self.executions if c[0] == app.id]:
             del self.executions[cle]
         outils.supprimer_dossier(app.dossier)
@@ -201,7 +204,7 @@ class Atelier:
             outils.ecrire_json(outils.DONNEES / "preferences.json", self.preferences)
 
     def regler(self, app: App, corps: dict) -> None:
-        connus = {c["cle"]: c for c in app.infos["env"]}
+        connus = {c["cle"]: c for c in app.infos["env"] if c["cle"] not in (app.infos.get("base") or {}).get("variables", {})}
         if "nom" in corps and str(corps["nom"]).strip():
             app.infos["nom"] = str(corps["nom"]).strip()[:60]
         if "couleur" in corps:

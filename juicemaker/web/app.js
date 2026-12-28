@@ -826,6 +826,11 @@ function cartePanne(r, relancer) {
     })();
     return h("div", { class: "note", role: "status" }, `Il manquait « ${p.detail} ». Je l'installe et je relance…`);
   }
+  if (p?.reparation === "relancer" && repares.size < 5) {
+    repares.add(`relance ${repares.size}`);
+    action(relancer)();
+    return h("div", { class: "note", role: "status" }, "Je complète la base de données et je relance…");
+  }
   if (p?.reparation === "reinstaller") boutons.push(h("button", { class: "bouton jus", onclick: action(reinstaller) }, "Réinstaller"));
   if (p?.reparation === "remplacer") boutons.push(h("button", { class: "bouton jus", onclick: chercherGratuit }, "Chercher une autre app"));
   return h("div", { class: "panne", role: "alert" },

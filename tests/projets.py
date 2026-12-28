@@ -1,6 +1,7 @@
 """Petits projets représentatifs, fabriqués en mémoire sous forme de zips GitHub."""
 
 import io
+import json
 import zipfile
 
 IMAGE = """
@@ -71,6 +72,53 @@ app.get("/", (q, r) => r.send("salut de node"));
 app.listen(process.env.PORT || 3000);
 """
 
+# Range ses données dans PostgreSQL, que son Docker aurait fourni.
+VISITES = """
+import os
+import psycopg2
+from flask import Flask
+app = Flask(__name__)
+
+@app.get("/")
+def accueil():
+    with psycopg2.connect(os.environ["DATABASE_URL"]) as base, base.cursor() as c:
+        c.execute("INSERT INTO visites (nom) VALUES ('été') RETURNING nom, (SELECT count(*) FROM visites)")
+        nom, avant = c.fetchone()
+        return f"{nom} {avant}"
+
+if __name__ == "__main__":
+    app.run(port=int(os.environ.get("PORT", 5000)))
+"""
+VISITES_SQL = """
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+CREATE EXTENSION IF NOT EXISTS vector;
+\\echo tables
+CREATE TABLE visites (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), nom text NOT NULL, sens vector(3) DEFAULT '[1,2,3]');
+INSERT INTO visites (nom) VALUES ('première');
+"""
+# Le nom de sa base ne se devine pas en lisant son code.
+BOUTIQUE = """
+import psycopg2
+base = psycopg2.connect(host="localhost", dbname="-".join(["ma", "boutique"]), user="".join(["mar", "chand"]), password="x")
+print("ouvert par", base.get_dsn_parameters()["user"])
+"""
+
+# Ses tables sont créées par un script à lui.
+CARNET = """
+const express = require("express");
+const { Pool } = require("pg");
+const pool = new Pool({ host: process.env.DB_HOST, port: process.env.DB_PORT, user: process.env.DB_USER,
+                        password: process.env.DB_PASSWORD, database: process.env.DB_NAME });
+const app = express();
+app.get("/", async (q, r) => r.send("carnet : " + (await pool.query("SELECT texte FROM notes")).rows[0].texte));
+app.listen(process.env.PORT || 3000);
+"""
+CARNET_TABLES = """
+const { Client } = require("pg");
+const c = new Client();
+c.connect().then(() => c.query("CREATE TABLE IF NOT EXISTS notes (texte text); INSERT INTO notes VALUES ('prêt')")).then(() => c.end());
+"""
+
 # N'écoute que sur l'adresse du réseau (192.168…), pas sur 127.0.0.1.
 RESEAU = """
 import http.server, socket
@@ -131,6 +179,12 @@ print("sans page")
 PROJETS = {
     "avec-serveur": {"main.py": "print('jamais')\n", "requirements.txt": "psycopg2-binary\npymilvus\n",
                      "docker-compose.yml": "services:\n  db:\n    image: pgvector/pgvector:pg16\n  v:\n    image: milvusdb/milvus:v2.4.0\n"},
+    "visites": {"app.py": VISITES, "requirements.txt": "flask\npsycopg2-binary\n", "sql/init.sql": VISITES_SQL,
+                ".env.example": "# La base\nDATABASE_URL=postgresql://visiteur:${DB_PASSWORD}@db:5432/visites?sslmode=require\nDB_PASSWORD=change-me\n",
+                "docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    volumes:\n      - ./sql:/docker-entrypoint-initdb.d\n"},
+    "carnet": {"server.js": CARNET, "tables.js": CARNET_TABLES, ".env.example": "DB_HOST=postgres\nDB_PORT=5432\nDB_USER=carnet\nDB_PASSWORD=\nDB_NAME=carnet_dev\n",
+               "package.json": json.dumps(dict(name="carnet", scripts={"start": "node server.js", "db:migrate": "node tables.js"}, dependencies={"express": "^4", "pg": "^8"}))},
+    "boutique": {"main.py": BOUTIQUE, "requirements.txt": "psycopg2-binary\n"},
     "page-reseau": {"main.py": RESEAU},
     "page-navigateur": {"main.py": NAVIGATEUR},
     "page-muette": {"app.py": MUETTE, "requirements.txt": "flask\n"},

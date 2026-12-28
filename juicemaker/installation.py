@@ -21,7 +21,7 @@ import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from . import lecture, outils, version_prete
+from . import bases, lecture, outils, version_prete
 from .analyse import PAQUETS, analyser, lire_texte
 from .formulaires import champs_depuis_aide, formulaire
 from .ia_locale import SERVICES, ia
@@ -110,6 +110,7 @@ class App:
         )
         env.update(self.infos.get("auto", {}))
         env.update({k: v for k, v in self.infos.get("reglages", {}).items() if v})
+        env.update(bases.variables(self))
         return env
 
     @property
@@ -464,9 +465,41 @@ def installer_node(app: App, composant: dict) -> None:
                                         dossier=dossier, tolerer=True)
     if code:
         raise ErreurJuice(expliquer(sortie) or "Les dépendances JavaScript n'ont pas pu être installées.")
+    remplir_base(app, composant)
     if composant.get("compiler"):
         app.avancer("Compilation du projet", max(app.progression, 80))
         app.commande(node, npm, "run", "build", dossier=dossier, tolerer=True)
+
+
+# --------------------------------------------------------------------------- base de données
+
+
+def preparer_base(app: App) -> bases.Base | None:
+    """Démarre la base de données que le projet attend, avant tout ce qui pourrait s'en servir."""
+    if not app.infos.get("base"):
+        return None
+    app.avancer("Préparation de la base de données", 8)
+    base = bases.prendre(app)
+    try:
+        if app.infos["base"]["vecteurs"]:
+            bases.ajouter_vector()
+        bases.accorder_env(app)
+        bases.executer_sql(app, base, app.noter)
+    except BaseException:
+        bases.rendre(base)
+        raise
+    return base
+
+
+def remplir_base(app: App, composant: dict) -> None:
+    """Crée les tables avec les commandes du projet."""
+    if not app.infos.get("base"):
+        return
+    commandes = bases.migrations(app, composant)
+    if commandes:
+        app.avancer("Création des tables de la base de données", max(app.progression, 78))
+    for dossier, commande in commandes:
+        app.commande(*commande, dossier=dossier, tolerer=True, variables={"CI": "1"})
 
 
 # --------------------------------------------------------------------------- réglages automatiques
@@ -623,6 +656,7 @@ def installer(app: App) -> None:
     app.infos.update(etat="installation", erreur="")
     app.enregistrer()
     debut = time.time()
+    base = None
     try:
         if cache := code_cache(app.projet):
             raise ErreurJuice(
@@ -652,12 +686,14 @@ def installer(app: App) -> None:
                 "ou une simple collection de fichiers.")
         app.infos["avertissements"] = [
             a for a in app.infos["avertissements"] if not a.startswith("Non installé")]
+        preparer_env(app)  # la compilation et la création des tables lisent aussi ces réglages
+        base = preparer_base(app)
         for composant in composants:
             if composant["type"] == "python":
                 installer_python(app, composant)
+                remplir_base(app, composant)
             elif composant["type"] == "node":
                 installer_node(app, composant)
-        preparer_env(app)
         if app.utilise_ia:
             installer_ia(app)
         sonder(app)
@@ -677,6 +713,8 @@ def installer(app: App) -> None:
     except Exception as erreur:  # noqa: BLE001 - l'utilisateur doit toujours voir une réponse
         app.infos.update(etat="echec", erreur=f"Erreur inattendue : {erreur}")
         app.noter(f"ÉCHEC : {erreur!r}")
+    finally:
+        bases.rendre(base)
     app.enregistrer()
 
 
@@ -700,7 +738,7 @@ def chercher_cle(infos: dict, projet: Path, page: str) -> None:
 def decrire(projet: Path, nom: str, depot: str) -> dict:
     analyse = analyser(projet, nom)
     page = lecture.page_github(projet)
-    analyse.update(lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
+    analyse.update(base=bases.besoin(projet), lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
                    apercu=lecture.apercu(page, projet), intro=re.sub(r"<[^>]+>|\]\([^)]*\)|[#*`!\[]", " ", page)[:2500], depot=depot or lecture.depot(page, analyse["nom"]))
     chercher_cle(analyse, projet, page)
     return analyse
