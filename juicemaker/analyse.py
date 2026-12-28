@@ -919,9 +919,12 @@ def analyser(racine: Path, nom_archive: str = "") -> dict:
     if langage:  # les quelques scripts trouvés ne sont que de l'outillage
         composants, entrees = [], []
 
+    # Logiciel de bureau (Electron, Tauri) : la version publiée par l'auteur vaut mieux que le code source.
+    de_bureau = any(e.get("cadre") == "Electron" for e in entrees) or any("src-tauri" in f.parts[:3] for f in fichiers)
+
     env, env_modele = reglages_env(racine, fichiers, python)
     return dict(
-        nom=joli_nom(nom), description=description_officielle(racine) or description_du_readme(readme), langage=langage,
+        nom=joli_nom(nom), description=description_officielle(racine) or description_du_readme(readme), langage=langage, de_bureau=de_bureau,
         readme=readme_chemin.name if readme_chemin else None, icone=trouver_icone(racine, fichiers),
         composants=composants, entrees=entrees, env=env, env_modele=env_modele,
         ia=demande_ia(racine, composants, entrees, python),

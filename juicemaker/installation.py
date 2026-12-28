@@ -531,8 +531,7 @@ def installer(app: App) -> None:
             app.avancer("Lecture de la page GitHub", 6)
             app.infos["description"] = (lecture.description_github(app.infos["depot"])
                                         or app.infos["description"])
-        de_bureau = any(e.get("cadre") == "Electron" for e in app.infos["entrees"])
-        if app.infos.get("depot") and (app.infos.get("langage") or de_bureau or not app.infos["entrees"]):
+        if app.infos.get("depot") and (app.infos.get("langage") or app.infos.get("de_bureau") or not app.infos["entrees"]):
             app.avancer("Recherche d'une version prête sur GitHub", 20)
             trouve = version_prete.recuperer(app.infos["depot"], app.projet, decompresser, app.noter)
             if trouve:
