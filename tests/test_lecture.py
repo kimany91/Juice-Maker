@@ -28,6 +28,18 @@ class Base(unittest.TestCase):
 
 
 class TestAnalyse(Base):
+    def test_reglages_selon_le_pc(self):
+        from unittest import mock
+        from juicemaker import installation
+        projet = self.projet({"tex/raster/setup.py": "from torch.utils.cpp_extension import CUDAExtension\n"}, "trois-d")
+        champ = lambda cle, genre, defaut: dict(cle=cle, genre=genre, defaut=defaut, requis=False)
+        for carte, attendu in ((None, {"device": "cpu", "disable_tex": True}), ("nvidia-smi", {"disable_tex": True})):
+            app = mock.Mock(projet=projet, infos=dict(avertissements=[], valeurs={}, entrees=[dict(id="a", genre="web", formulaire=dict(
+                champs=[champ("device", "texte", "cuda"), champ("disable_tex", "bascule", False), champ("port", "entier", 8080)]))]))
+            with mock.patch.object(installation.shutil, "which", return_value=carte):
+                installation.regler_selon_le_pc(app)
+            self.assertEqual(app.infos["valeurs"]["a"]["champs"], attendu)
+
     def test_extension_d_un_autre_logiciel(self):
         r = analyse.analyser(self.projet({"addon.py": "import bpy\nif __name__ == '__main__':\n    bpy.x()\n",
                                           "app.py": "import gradio as gr\ngr.Interface(str, 'text', 'text').launch()\n"}, "addon"))

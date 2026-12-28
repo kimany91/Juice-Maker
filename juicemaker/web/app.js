@@ -810,7 +810,8 @@ function vueProgramme(corps) {
   const titre = h("h3", {}, "Démarrage…"), derniere = h("p", { class: "derniere" }), aide = h("p", {});
   const actions = h("div", { class: "actions" });
   const zonePanne = h("div", { style: { "text-align": "left", width: "min(700px, 84vw)" } });
-  corps.replaceChildren(h("div", { class: "centre" }, cube, titre, derniere, aide, zonePanne, actions));
+  corps.replaceChildren(h("div", { class: "centre" }, cube, titre, derniere, aide, zonePanne, actions,
+    ...detail.avertissements.map((a) => h("p", { class: "note" }, a))));
   const volet = h("div", { class: "volet", hidden: true }, pre, saisieConsole(id, entree.id));
   racineApp.append(volet);
   const debut = Date.now();

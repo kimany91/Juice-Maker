@@ -531,6 +531,29 @@ def sonder(app: App) -> None:
         lecture.adapter(entree, page, app.projet / app.infos["composants"][entree["composant"]]["dossier"])
 
 
+def regler_selon_le_pc(app: App) -> None:
+    """Choisit d'avance ce qui peut marcher ici : sans carte NVIDIA, « device » passe sur le processeur ; et sans
+    leur module CUDA à compiler, les textures 3D téléchargeraient des dizaines de Go pour finir en erreur."""
+    nvidia = bool(shutil.which("nvidia-smi"))
+    a_compiler = any("CUDAExtension" in lire_texte(f) for f in app.projet.glob("*/**/setup.py"))
+    for entree in app.infos["entrees"]:
+        choisis, champs = {}, (entree.get("formulaire") or {}).get("champs", [])
+        if (entree.get("formulaire") or {}).get("sous_requis") or entree["genre"] != "formulaire" and any(c["requis"] for c in champs):
+            continue  # l'app posera d'abord ses questions
+        for champ in champs:
+            cle = champ["cle"].replace("-", "_").lower()
+            if cle == "device" and str(champ["defaut"]).startswith("cuda") and not nvidia:
+                choisis[champ["cle"]] = "cpu"
+            elif a_compiler and champ["genre"] == "bascule" and re.fullmatch(r"(disable|no|skip)_(tex|texture|textures|texgen)", cle):
+                choisis[champ["cle"]] = True
+                note = "Les textures sont désactivées : elles demandent un module à compiler. Les formes 3D marchent sans."
+                if note not in app.infos["avertissements"]:
+                    app.infos["avertissements"].append(note)
+        if choisis:
+            valeurs = app.infos["valeurs"].setdefault(entree["id"], {})
+            valeurs["champs"] = {**choisis, **valeurs.get("champs", {})}
+
+
 def installer(app: App) -> None:
     """Installe (ou réinstalle) une app déjà décompressée et analysée."""
     app.annulee = False
@@ -566,6 +589,7 @@ def installer(app: App) -> None:
         if app.utilise_ia:
             installer_ia(app)
         sonder(app)
+        regler_selon_le_pc(app)
         for entree in app.infos["entrees"]:
             for etape in entree.get("preparation", []):
                 app.commande(*[a.replace("{python}", str(app.python)) for a in etape], tolerer=True,
