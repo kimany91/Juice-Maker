@@ -18,7 +18,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, bases, installation, lecture, outils
+from . import __version__, installation, lecture, outils, services
 from .analyse import lire_texte
 from .execution import Execution
 from .ia_locale import ia
@@ -120,7 +120,7 @@ class Atelier:
         for rang, e in enumerate(entrees):  # deux façons d'ouvrir le même programme
             if e["genre"] == "web" and e["titre"] in titres[:rang]:
                 e["titre"] = titres[rang] = "Version web"
-        reglages, fournis = i.get("reglages", {}), (i.get("base") or {}).get("variables", {})  # Juice Maker fournit la base
+        reglages, fournis = i.get("reglages", {}), services.fournis(i)
         return dict(
             self.resume(app), avertissements=i["avertissements"], readme=bool(i.get("readme")),
             entrees=[{k: e.get(k) for k in ("id", "titre", "genre", "cadre", "formulaire", "compagnon", "exemples", "verbe")}
@@ -185,14 +185,14 @@ class Atelier:
             if (app is None or a == app.id) and (entree is None or e == entree):
                 execution.arreter()
         if app is None:  # Juice Maker se ferme
-            bases.fermer()
+            services.fermer()
 
     def supprimer(self, app: App) -> None:
         app.annulee = True
         self.arreter(app)
         if app.processus:
             outils.tuer(app.processus)
-        bases.fermer(app.dossier)
+        services.fermer(app.dossier)
         for cle in [c for c in self.executions if c[0] == app.id]:
             del self.executions[cle]
         outils.supprimer_dossier(app.dossier)
@@ -204,7 +204,7 @@ class Atelier:
             outils.ecrire_json(outils.DONNEES / "preferences.json", self.preferences)
 
     def regler(self, app: App, corps: dict) -> None:
-        connus = {c["cle"]: c for c in app.infos["env"] if c["cle"] not in (app.infos.get("base") or {}).get("variables", {})}
+        connus = {c["cle"]: c for c in app.infos["env"] if c["cle"] not in services.fournis(app.infos)}
         if "nom" in corps and str(corps["nom"]).strip():
             app.infos["nom"] = str(corps["nom"]).strip()[:60]
         if "couleur" in corps:

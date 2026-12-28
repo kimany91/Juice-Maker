@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import bases, lecture, outils
+from . import bases, lecture, milvus, outils, services
 from .analyse import lire_texte
 from .formulaires import arguments
 from .interface import completer_sorties
@@ -129,7 +129,7 @@ def site_change(fin: str, projet: Path, date: str = "") -> str:
 class Execution:
     """Un lancement d'une entrée d'une app."""
 
-    base: bases.Base | None = None
+    serveurs: services.Lot | None = None
 
     def __init__(self, app: App, entree: dict, valeurs: dict, adresse_ia: str = ""):
         self.app, self.entree = app, entree
@@ -155,17 +155,18 @@ class Execution:
         # On garde le port habituel du projet s'il est libre : certains le supposent en dur.
         libre = habituel and not outils.port_ouvert(habituel)
         self.port = habituel if libre else outils.port_libre()
-        self.base = bases.prendre(app)
+        self.serveurs = services.prendre(app)
         try:
             self._demarrer(app, entree, valeurs, composant, adresse_ia)
         except BaseException:
-            bases.rendre(self.base)
+            services.rendre(self.serveurs)
             raise
 
     def _demarrer(self, app: App, entree: dict, valeurs: dict, composant: dict, adresse_ia: str) -> None:
-        self._ajouts = self.base.ajouts if self.base else 0
-        if self.base:
-            bases.accorder_env(app)
+        postgres = self.serveurs and self.serveurs.postgres
+        self._ajouts = postgres.ajouts if postgres else 0
+        if self.serveurs:
+            services.accorder_env(app)
         env = app.variables()
         env["PYTHONPATH"] = os.pathsep.join(
             str(p) for p in (GREFFON, self.dossier, self.dossier / "src") if p.is_dir())
@@ -279,13 +280,13 @@ class Execution:
         finally:
             self.url = ""
             self.etat = "arrete" if self.arret_demande else "erreur" if self.code else "termine"
-            bases.rendre(self.base)
+            services.rendre(self.serveurs)
 
     def _diagnostiquer(self) -> dict | None:
         fin = "\n".join(self.lignes[-120:])
-        if self.base:
-            self.base.completer()
-            if self.base.ajouts > self._ajouts:
+        if self.serveurs and (postgres := self.serveurs.postgres):
+            postgres.completer()
+            if postgres.ajouts > self._ajouts:
                 return dict(message="Il manquait un nom dans la base de données. Je viens de l'ajouter : relance l'app.", reparation="relancer", detail="")
         if message := site_change(fin, self.app.projet, self.app.infos.get("date", "")):
             return dict(message=message, reparation="remplacer", detail="")
@@ -297,6 +298,8 @@ class Execution:
                 return dict(message=message.format(detail), reparation=reparation, detail=detail)
         if not self.app.infos.get("base") and re.search(r"(?i)postgres|psycopg|asyncpg|5432|prisma", fin) and bases.besoin(self.app.projet):
             return dict(message="Ce projet range ses données dans PostgreSQL. Juice Maker sait maintenant le fournir : réinstalle l'app.", reparation="reinstaller", detail="")
+        if not self.app.infos.get("milvus") and re.search(r"(?i)milvus|19530", fin) and milvus.besoin(self.app.projet):
+            return dict(message="Ce projet range ses données dans Milvus. Juice Maker sait maintenant le fournir : réinstalle l'app.", reparation="reinstaller", detail="")
         if serveurs:
             return dict(message=f"Ce projet a besoin de {serveurs} : à installer et à régler à part, Juice Maker ne le fait pas. "
                                 "Le relancer n'y changera rien.", reparation="remplacer", detail="")

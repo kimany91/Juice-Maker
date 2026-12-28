@@ -21,7 +21,7 @@ import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from . import bases, lecture, outils, version_prete
+from . import bases, lecture, milvus, outils, services, version_prete
 from .analyse import PAQUETS, analyser, lire_texte
 from .formulaires import champs_depuis_aide, formulaire
 from .ia_locale import SERVICES, ia
@@ -110,7 +110,7 @@ class App:
         )
         env.update(self.infos.get("auto", {}))
         env.update({k: v for k, v in self.infos.get("reglages", {}).items() if v})
-        env.update(bases.variables(self))
+        env.update(services.variables(self))
         return env
 
     @property
@@ -474,24 +474,26 @@ def installer_node(app: App, composant: dict) -> None:
 # --------------------------------------------------------------------------- base de données
 
 
-def preparer_base(app: App) -> bases.Base | None:
+def preparer_base(app: App) -> services.Lot | None:
     """Démarre la base de données que le projet attend, avant tout ce qui pourrait s'en servir."""
-    if not app.infos.get("base"):
+    if not services.voulus(app.infos):
         return None
     app.avancer("Préparation de la base de données", 8)
-    base = bases.prendre(app)
+    lot = services.prendre(app)
     try:
-        if app.infos["base"]["vecteurs"]:
+        services.accorder_env(app)
+        base = lot.postgres
+        if base and app.infos["base"]["vecteurs"]:
             try:
                 bases.ajouter_vector(base.majeure)
             except ErreurJuice as erreur:
                 app.noter(str(erreur))
-        bases.accorder_env(app)
-        bases.executer_sql(app, base, app.noter)
+        if base:
+            bases.executer_sql(app, base, app.noter)
     except BaseException:
-        bases.rendre(base)
+        services.rendre(lot)
         raise
-    return base
+    return lot
 
 
 def remplir_base(app: App, composant: dict) -> None:
@@ -659,15 +661,15 @@ def installer(app: App) -> None:
     app.infos.update(etat="installation", erreur="")
     app.enregistrer()
     debut = time.time()
-    base = None
+    serveurs = None
     try:
         if cache := code_cache(app.projet):
             raise ErreurJuice(
                 f"Je n'installe pas ce projet : son auteur a caché ce que fait le fichier « {cache} ». Impossible de savoir "
                 "s'il est honnête, et c'est une ruse courante des virus. Choisis plutôt un autre projet.")
-        if (serveurs := lecture.serveurs_exiges(app.projet)) and not app.infos.get("insiste"):
+        if (manquants := lecture.serveurs_exiges(app.projet)) and not app.infos.get("insiste"):
             raise ErreurJuice(
-                f"Ce projet a besoin de {serveurs} : à installer et à régler à part, Juice Maker ne le fait pas. Sans ça, il ne "
+                f"Ce projet a besoin de {manquants} : à installer et à régler à part, Juice Maker ne le fait pas. Sans ça, il ne "
                 "démarrera sûrement pas. Je me suis arrêté avant de télécharger le reste. « Réessayer » l'installe quand même.")
         if app.infos.get("depot"):
             app.avancer("Lecture de la page GitHub", 6)
@@ -690,10 +692,13 @@ def installer(app: App) -> None:
         app.infos["avertissements"] = [
             a for a in app.infos["avertissements"] if not a.startswith("Non installé")]
         preparer_env(app)  # la compilation et la création des tables lisent aussi ces réglages
-        base = preparer_base(app)
+        serveurs = preparer_base(app)
         for composant in composants:
             if composant["type"] == "python":
                 installer_python(app, composant)
+                if outils.WINDOWS and milvus.fichier_local(app.projet):
+                    # Les projets d'avant 2026 demandent un Milvus Lite sans version Windows, ou n'en demandent pas sous Windows.
+                    pip_installer(app, [f"milvus-lite>={milvus.VERSION}"], True)
                 remplir_base(app, composant)
             elif composant["type"] == "node":
                 installer_node(app, composant)
@@ -717,7 +722,7 @@ def installer(app: App) -> None:
         app.infos.update(etat="echec", erreur=f"Erreur inattendue : {erreur}")
         app.noter(f"ÉCHEC : {erreur!r}")
     finally:
-        bases.rendre(base)
+        services.rendre(serveurs)
     app.enregistrer()
 
 
@@ -741,7 +746,7 @@ def chercher_cle(infos: dict, projet: Path, page: str) -> None:
 def decrire(projet: Path, nom: str, depot: str) -> dict:
     analyse = analyser(projet, nom)
     page = lecture.page_github(projet)
-    analyse.update(base=bases.besoin(projet), lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
+    analyse.update(base=bases.besoin(projet), milvus=milvus.besoin(projet), lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
                    apercu=lecture.apercu(page, projet), intro=re.sub(r"<[^>]+>|\]\([^)]*\)|[#*`!\[]", " ", page)[:2500], depot=depot or lecture.depot(page, analyse["nom"]))
     chercher_cle(analyse, projet, page)
     return analyse

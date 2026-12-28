@@ -153,7 +153,7 @@ class TestComplet(unittest.TestCase):
     def test_serveur_exige_annonce_avant_d_installer(self):
         detail = self.api("apps/avec-serveur")
         self.assertEqual(detail["etat"], "echec")
-        self.assertIn("Milvus", detail["erreur"])
+        self.assertIn("MongoDB", detail["erreur"])
         self.assertFalse((self.dossier / "apps/avec-serveur/env").exists())
 
     def test_postgresql_fourni(self):
@@ -168,6 +168,11 @@ class TestComplet(unittest.TestCase):
         self.assertGreater(comptes[1], comptes[0])  # les données sont restées
         self.assertEqual(self.api("apps/visites/supprimer", {}), {"ok": True})
         self.assertFalse((self.dossier / "apps/visites").exists())
+
+    def test_milvus_fourni(self):
+        for _ in range(2):  # la deuxième fois, les données sont déjà là
+            etat = self.lancer("memoire")
+            self.assertIn("trouvé : vélo 2", "\n".join(etat["lignes"]))
 
     def test_postgresql_pour_node(self):
         etat = self.lancer("carnet", jusqua=("pret",))

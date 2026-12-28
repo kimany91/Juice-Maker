@@ -96,6 +96,24 @@ CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE visites (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), nom text NOT NULL, sens vector(3) DEFAULT '[1,2,3]');
 INSERT INTO visites (nom) VALUES ('première');
 """
+# Cherche le texte le plus proche dans Milvus, avec l'écriture des projets de 2023.
+MEMOIRE = """
+import os
+from pymilvus import Collection, CollectionSchema, DataType, FieldSchema, connections, utility
+connections.connect("default", host=os.getenv("MILVUS_HOST", "milvus-standalone"), port=os.getenv("MILVUS_PORT", "19530"))
+if not utility.has_collection("textes"):
+    champs = [FieldSchema("id", DataType.INT64, is_primary=True, auto_id=True), FieldSchema("texte", DataType.VARCHAR, max_length=100),
+              FieldSchema("sens", DataType.FLOAT_VECTOR, dim=2)]
+    textes = Collection("textes", CollectionSchema(champs))
+    textes.insert([["chat", "vélo"], [[1.0, 0.0], [0.0, 1.0]]])
+    textes.flush()
+    textes.create_index("sens", {"index_type": "IVF_FLAT", "metric_type": "L2", "params": {"nlist": 4}})
+textes = Collection("textes")
+textes.load()
+trouve = textes.search([[0.1, 0.9]], "sens", {"metric_type": "L2", "params": {"nprobe": 4}}, limit=1, output_fields=["texte"])
+print("trouvé :", trouve[0][0].entity.get("texte"), textes.num_entities)
+"""
+
 # Le nom de sa base ne se devine pas en lisant son code.
 BOUTIQUE = """
 import psycopg2
@@ -177,13 +195,15 @@ print("sans page")
 """
 
 PROJETS = {
-    "avec-serveur": {"main.py": "print('jamais')\n", "requirements.txt": "psycopg2-binary\npymilvus\n",
-                     "docker-compose.yml": "services:\n  db:\n    image: pgvector/pgvector:pg16\n  v:\n    image: milvusdb/milvus:v2.4.0\n"},
+    "avec-serveur": {"main.py": "print('jamais')\n", "requirements.txt": "psycopg2-binary\npymongo\n",
+                     "docker-compose.yml": "services:\n  db:\n    image: pgvector/pgvector:pg16\n  v:\n    image: mongo:7\n"},
     "visites": {"app.py": VISITES, "requirements.txt": "flask\npsycopg2-binary\n", "sql/init.sql": VISITES_SQL,
                 ".env.example": "# La base\nDATABASE_URL=postgresql://visiteur:${DB_PASSWORD}@db:5432/visites?sslmode=require\nDB_PASSWORD=change-me\n",
                 "docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    volumes:\n      - ./sql:/docker-entrypoint-initdb.d\n"},
     "carnet": {"server.js": CARNET, "tables.js": CARNET_TABLES, ".env.example": "DB_HOST=postgres\nDB_PORT=5432\nDB_USER=carnet\nDB_PASSWORD=\nDB_NAME=carnet_dev\n",
                "package.json": json.dumps(dict(name="carnet", scripts={"start": "node server.js", "db:migrate": "node tables.js"}, dependencies={"express": "^4", "pg": "^8"}))},
+    "memoire": {"main.py": MEMOIRE, "requirements.txt": "pymilvus==2.4.9\nsetuptools<80\nmarshmallow<4\n",
+                "docker-compose.yml": "services:\n  standalone:\n    image: milvusdb/milvus:v2.4.0\n"},
     "boutique": {"main.py": BOUTIQUE, "requirements.txt": "psycopg2-binary\n"},
     "page-reseau": {"main.py": RESEAU},
     "page-navigateur": {"main.py": NAVIGATEUR},

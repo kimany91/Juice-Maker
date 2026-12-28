@@ -114,10 +114,24 @@ class TestAnalyse(Base):
     def test_serveurs_exiges(self):
         from juicemaker.lecture import serveurs_exiges
         base = PROJETS["avec-serveur"]
-        self.assertEqual(serveurs_exiges(self.projet(base, "s1")), "Milvus")
-        self.assertEqual(serveurs_exiges(self.projet({f"src/{k}": v for k, v in base.items()}, "s2")), "Milvus")
+        self.assertEqual(serveurs_exiges(self.projet(base, "s1")), "MongoDB")
+        self.assertEqual(serveurs_exiges(self.projet({f"src/{k}": v for k, v in base.items()}, "s2")), "MongoDB")
         self.assertEqual(serveurs_exiges(self.projet({**base, "conf.py": "URL = 'sqlite:///a.db'\n"}, "s3")), "")
-        self.assertEqual(serveurs_exiges(self.projet({**base, "requirements.txt": "flask\n# pymilvus\n"}, "s4")), "")
+        self.assertEqual(serveurs_exiges(self.projet({**base, "requirements.txt": "flask\n# pymongo\n"}, "s4")), "")
+
+    def test_besoin_de_milvus(self):
+        from juicemaker.milvus import besoin, fichier_local
+        docker = "services:\n  m:\n    image: milvusdb/milvus:v2.4.0\n"
+        lire = lambda nom, **f: besoin(self.projet(f, nom))
+        b = lire("m1", **{"requirements.txt": "pymilvus\n", ".env.example": "MILVUS_URI=https://x.zillizcloud.com\nMILVUS_HOST=milvus\nMILVUS_PORT=19530\nMILVUS_ADDRESS=milvus:19530\nMILVUS_TOKEN=\nMINIO_URL=a\n"})
+        self.assertEqual(b, dict(port=0, variables=dict(MILVUS_URI="http://127.0.0.1:{port}", MILVUS_HOST="127.0.0.1", MILVUS_PORT="{port}", MILVUS_ADDRESS="127.0.0.1:{port}")))
+        self.assertEqual(lire("m2", **{"requirements.txt": "pymilvus\n", "a.py": "c = MilvusClient('http://localhost:19530')\n"}), dict(port=19530, variables={}))
+        self.assertIsNotNone(lire("m3", **{"requirements.txt": "langchain-milvus\n", "docker-compose.yml": docker}))
+        self.assertIsNone(lire("m4", **{"requirements.txt": "flask\n", "docker-compose.yml": docker}))
+        self.assertIsNone(lire("m5", **{"requirements.txt": "pymilvus\nqdrant-client\nweaviate-client\n", ".env.example": "VECTOR_STORE=qdrant\nMILVUS_URI=a\n"}))
+        self.assertIsNotNone(lire("m6", **{"requirements.txt": "pymilvus\nqdrant-client\nweaviate-client\n", ".env.example": "VECTOR_STORE=milvus\nMILVUS_URI=http://a\n"}))
+        fichier = {"requirements.txt": "pymilvus\n", "a.py": "c = MilvusClient('./demo.db')\n"}
+        self.assertEqual((lire("m7", **fichier), fichier_local(self.projet(fichier, "m8"))), (None, True))
 
     def test_besoin_de_postgresql(self):
         from juicemaker.bases import besoin, scripts_sql
@@ -150,13 +164,13 @@ class TestAnalyse(Base):
         import types
         from juicemaker.execution import Execution
         def panne(projet, fin):
-            faux = types.SimpleNamespace(lignes=[fin], base=None, app=types.SimpleNamespace(projet=projet, infos={}))
+            faux = types.SimpleNamespace(lignes=[fin], serveurs=None, app=types.SimpleNamespace(projet=projet, infos={}))
             return Execution._diagnostiquer(faux)
         simple, serveur = self.projet({"a.py": "1\n"}, "l1"), self.projet(PROJETS["avec-serveur"], "l2")
         erreur = "NameError: name 'BaseApplication' is not defined"
         self.assertIn("Linux", panne(simple, erreur)["message"])
         self.assertIn("Linux", panne(simple, "ModuleNotFoundError: No module named 'fcntl'")["message"])
-        self.assertIn("Milvus", panne(serveur, erreur)["message"])
+        self.assertIn("MongoDB", panne(serveur, erreur)["message"])
         self.assertEqual(panne(serveur, "ModuleNotFoundError: No module named 'six'")["reparation"], "paquet")
 
     def test_apps_fournies(self):

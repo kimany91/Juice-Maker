@@ -431,20 +431,19 @@ def compte_exige(page: str, paquets: set[str] = frozenset()) -> str:
     return "un service en ligne" if any(EXIGE.search(l) and not IA.search(l) and l in page[:6000] for l in fermes) else ""
 
 
-# Serveurs de données à installer à part (bases.py fournit PostgreSQL) : (nom, son image Docker, la bibliothèque qui s'y connecte)
+# Serveurs de données à installer à part (bases.py et milvus.py fournissent PostgreSQL et Milvus) : (nom, son image Docker, la bibliothèque qui s'y connecte)
 SERVEURS = [
     ("PostGIS", r"postgis", r"psycopg|asyncpg|pg8000|\"(?:pg|postgres|@prisma/client)\""),
     ("TimescaleDB", r"timescale", r"psycopg|asyncpg|pg8000|\"(?:pg|postgres|@prisma/client)\""),
     ("MySQL", r"mysql|mariadb", r"mysql|mariadb"),
     ("MongoDB", r"mongo", r"pymongo|motor|mongoengine|beanie|mongoose|\"mongodb\""),
-    ("Milvus", r"milvus", r"milvus"),
     ("Elasticsearch", r"elasticsearch|opensearch", r"elasticsearch|opensearch"),
     ("Neo4j", r"neo4j", r"neo4j|neomodel"),
 ]
 
 
 def serveurs_exiges(projet: Path) -> str:
-    """Les serveurs de données sans lesquels le projet ne démarre pas (« PostgreSQL et Milvus »), sinon ""."""
+    """Les serveurs de données sans lesquels le projet ne démarre pas (« MySQL et MongoDB »), sinon ""."""
     def lire(*motifs):
         return "\n".join(lire_texte(f, 200_000) for m in motifs for d in ("", "*/") for f in sorted(projet.glob(d + m))[:5]).lower()
 

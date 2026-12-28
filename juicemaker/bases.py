@@ -40,7 +40,6 @@ VERSIONS = {
 VECTOR_WINDOWS = ("https://conda.anaconda.org/conda-forge/win-64/pgvector-0.8.6-h2466b09_0.conda",
                   "5730998991a2b7349c4253ed7881f339bd43d005949b655edc616cca8caf21dd")
 _verrou, _verrou_moteur = threading.RLock(), threading.RLock()
-_ouvertes: dict[Path, "Base"] = {}
 
 
 # --------------------------------------------------------------------------- le moteur
@@ -191,7 +190,7 @@ class Base:
 
     def __init__(self, dossier: Path):
         self.dossier, self.donnees, self.journal = dossier, dossier / "base", dossier / "base.log"
-        self.port = self.utilisateurs = 0
+        self.port = 0
         self.ajouts = 0  # rôles et bases créés parce que le projet les a réclamés
         self._lu = 0
         self.majeure = 18
@@ -214,15 +213,20 @@ class Base:
                 code = 1
         return code, lire_texte(sortie)
 
-    def choisir_moteur(self, vecteurs: bool) -> None:
+    def preparer(self, besoin: dict) -> None:
         existante = lire_texte(self.donnees / "PG_VERSION").strip()  # des données ne changent pas de version
-        self.majeure = int(existante) if existante in ("16", "18") else 16 if vecteurs else 18
+        self.majeure = int(existante) if existante in ("16", "18") else 16 if besoin["vecteurs"] else 18
         moteur(self.majeure)
 
-    def demarrer(self, port_voulu: int) -> None:
+    def demarrer(self, besoin: dict) -> None:
+        if not (self.port and outils.port_ouvert(self.port)):
+            self._ouvrir(besoin["port"])
+            threading.Thread(target=self.surveiller, daemon=True).start()
+        for role, nom in besoin["bases"]:
+            self.creer(role, nom)
+
+    def _ouvrir(self, port_voulu: int) -> None:
         """port_voulu : celui que le projet a écrit en dur, ou 0."""
-        if self.port and outils.port_ouvert(self.port):
-            return
         if not (self.donnees / "PG_VERSION").exists():
             outils.supprimer_dossier(self.donnees)
             code, sortie = self._pg("initdb", "-D", str(self.donnees), "-U", "postgres", "-A", "trust", "-E", "SQL_ASCII", "--locale=C",
@@ -305,61 +309,6 @@ def _derniere(texte: str) -> str:
     return next((l for l in reversed(lignes) if re.search(r"error|fatal|could not", l, re.I)), lignes[-1] if lignes else "")[:300]
 
 
-def prendre(app) -> Base | None:
-    """Démarre la base de l'app si le projet en veut une. À rendre avec rendre()."""
-    besoin = app.infos.get("base")
-    if not besoin:
-        return None
-    base = _ouvertes.setdefault(app.dossier, Base(app.dossier))
-    if not base.port:
-        base.choisir_moteur(besoin["vecteurs"])  # hors du verrou : le téléchargement ne doit bloquer personne d'autre
-    with _verrou:
-        _ouvertes[app.dossier] = base
-        base.demarrer(besoin["port"])
-        for role, nom in besoin["bases"]:
-            base.creer(role, nom)
-        base.utilisateurs += 1
-        if base.utilisateurs == 1:
-            threading.Thread(target=base.surveiller, daemon=True).start()
-        return base
-
-
-def rendre(base: Base | None) -> None:
-    if base:
-        with _verrou:
-            base.utilisateurs -= 1
-            if base.utilisateurs <= 0:
-                base.utilisateurs = 0
-                base.arreter()
-
-
-def fermer(dossier: Path | None = None) -> None:
-    """Arrête la base d'une app, ou toutes."""
-    with _verrou:
-        for cle in [c for c in _ouvertes if dossier in (None, c)]:
-            _ouvertes.pop(cle).arreter()
-
-
-def accorder_env(app) -> None:
-    """Écrit les mêmes réglages dans le fichier .env du projet : certains le préfèrent à ce qu'on leur donne."""
-    if not app.infos.get("env_modele"):
-        return
-    chemin, donnees = (app.projet / app.infos["env_modele"]).with_name(".env"), variables(app)
-    if chemin.exists() and donnees:
-        avant = lire_texte(chemin)
-        apres = re.sub(r"(?m)^(\s*(?:export\s+)?(\w+)\s*=).*$", lambda m: m[1] + donnees[m[2]] if m[2] in donnees else m[0], avant)
-        if apres != avant:
-            chemin.write_text(apres, encoding="utf-8")
-
-
-def variables(app) -> dict[str, str]:
-    """Ce qu'il faut dire au projet pour qu'il trouve sa base."""
-    base = _ouvertes.get(app.dossier)
-    if not base or not base.port:
-        return {}
-    return {cle: valeur.replace("{port}", str(base.port)) for cle, valeur in app.infos["base"]["variables"].items()}
-
-
 # --------------------------------------------------------------------------- ce que veut le projet
 
 PILOTE = re.compile(r"psycopg|asyncpg|pg8000|aiopg|\"(?:pg|postgres|pg-promise)\"\s*:")
@@ -372,7 +321,7 @@ SIMPLE = re.compile(r"[A-Za-z_][\w-]{0,62}")
 IGNORES = {"node_modules", ".git", "tests", "test", "__tests__", "docs", "examples", "dist", "build", ".github", "e2e"}
 
 
-def _developper(texte: str, connus: dict[str, str]) -> str:
+def developper(texte: str, connus: dict[str, str]) -> str:
     """Remplace ${NOM}, ${NOM:-défaut} et $NOM."""
     def valeur(m):
         return connus.get(m[1] or m[4]) or (m[3] if m[2] and "-" in m[2] else "") or ""
@@ -381,7 +330,7 @@ def _developper(texte: str, connus: dict[str, str]) -> str:
     return re.sub(r"\$\{\w+\}|\$\w+", "", texte)  # une valeur qui se cite elle-même
 
 
-def _affectations(texte: str) -> dict[str, str]:
+def affectations(texte: str) -> dict[str, str]:
     """Les lignes « NOM=valeur » d'un .env, ou « NOM: valeur » d'un fichier Docker."""
     trouvees = {}
     for m in re.finditer(r"(?m)^[ \t]*(?:-[ \t]+)?[\"']?(?:export[ \t]+)?([A-Za-z_]\w*)[\"']?[ \t]*(?:=|:[ \t])[ \t]*(.*?)[ \t]*$", texte):
@@ -400,9 +349,9 @@ def besoin(projet: Path) -> dict | None:
         return None
     docker = "\n".join(lire_texte(f) for f in fichiers if re.fullmatch(r"(docker-)?compose.*\.ya?ml", f.name))
     modeles = [f for f in fichiers if f.name.startswith((".env", "env.")) or re.fullmatch(r"\w*\.env(\.\w+)?", f.name)]
-    modele = _affectations("\n".join(re.sub(r"(?m)^\s*#.*$", "", lire_texte(f)) for f in modeles))
-    connus = {**_affectations(docker), **{k: v for k, v in modele.items() if v}}
-    connus = {k: _developper(v, connus) for k, v in connus.items()}
+    modele = affectations("\n".join(re.sub(r"(?m)^\s*#.*$", "", lire_texte(f)) for f in modeles))
+    connus = {**affectations(docker), **{k: v for k, v in modele.items() if v}}
+    connus = {k: developper(v, connus) for k, v in connus.items()}
     sources = {f: lire_texte(f, 200_000) for f in [f for f in fichiers if f.suffix in (".py", ".js", ".ts", ".mjs", ".cjs", ".tsx", ".toml", ".ini", ".json", ".prisma",
                                                                                       ".yaml", ".yml", ".cfg") and "lock" not in f.name][:1500]}
     code = "\n".join(t for f, t in sources.items() if "compose" not in f.name)
@@ -422,7 +371,7 @@ def besoin(projet: Path) -> dict | None:
 
     # Les noms : ceux de Docker d'abord, sinon ceux des adresses écrites dans le projet.
     propre = lambda texte, sinon: texte if texte and SIMPLE.fullmatch(texte) else sinon
-    adresses = [m for texte in (*[_developper(v, connus) for v in connus.values()], code) for m in URL.finditer(texte)]
+    adresses = [m for texte in (*[developper(v, connus) for v in connus.values()], code) for m in URL.finditer(texte)]
     exemples = [(propre(unquote(m[2] or ""), ""), propre(m[6], "")) for m in adresses]
     def piece(genre, sinon):
         return next((v for k, v in connus.items() if (p := PIECE.fullmatch(k.upper())) and p[1] in genre and not AUTRES.search(k.upper()) and SIMPLE.fullmatch(v)), sinon)
@@ -449,7 +398,7 @@ def besoin(projet: Path) -> dict | None:
     cites = set(re.findall(r"\b[A-Z][A-Z0-9_]{3,}\b", code)) | set(connus) | {"DATABASE_URL"}
     cites |= {c.upper() for c in re.findall(r"(?m)^\s+([a-z]\w*)\s*:\s*(?:str|int|SecretStr|PostgresDsn|Optional)\b", code)}  # réglages Pydantic
     for cle in sorted(cites):
-        haut, valeur = cle.upper(), _developper(connus.get(cle, ""), connus)
+        haut, valeur = cle.upper(), developper(connus.get(cle, ""), connus)
         if AUTRES.search(haut):
             continue
         if p := PIECE.fullmatch(haut):
