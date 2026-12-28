@@ -941,6 +941,7 @@ function texteLisible(brut) {
   const lignes = brut.slice(-120000).split("\n").filter((l) => !TUYAUTERIE.test(l));
   return lignes.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+const avecLiens = (texte) => texte.split(/(https?:\/\/[^\s"'<>)\]]+)/).map((m, i) => (i % 2 ? h("a", { href: m, target: "_blank", rel: "noreferrer" }, m) : m));
 const avancement = (brut) => {
   const fin = brut.slice(-1500);
   const p = [...fin.matchAll(/(\d{1,3})(?:\.\d+)?\s?%/g)].at(-1) || null;
@@ -1030,7 +1031,7 @@ function vueFormulaire(corps) {
     chrono.textContent = duree(r.duree);
     attente.hidden = true;
     const lisible = texteLisible(brut);
-    if (lisible !== texteAffiche) { texteAffiche = lisible; reponse.textContent = lisible; }
+    if (lisible !== texteAffiche) { texteAffiche = lisible; reponse.replaceChildren(...avecLiens(lisible)); }
     const attend = marche && /[?:>»)\]]\s*$/.test(brut) && !brut.endsWith("\n") && !/%/.test(brut.slice(-200));
     clavier.hidden = !attend;
     if (attend) clavier.proposer(brut);
@@ -1278,7 +1279,8 @@ function champ(c, valeurs) {
     const exact = h("input", { type: "number", class: "exact", step: "any", value: depart === "" ? "" : depart, "aria-label": `${c.libelle}, valeur précise`,
       placeholder: "Auto", oninput: () => { if (exact.value) glissiere.value = exact.value; noter(exact.value); remplir(); } });
     remplir();
-    return monter(glissiere, { cote: exact });
+    const bouts = c.reperes && h("div", { class: "reperes" }, h("span", {}, c.reperes[0]), h("span", {}, c.reperes[1]));
+    return monter(bouts ? h("div", {}, glissiere, bouts) : glissiere, { cote: exact });
   }
 
   function champCouleur() {

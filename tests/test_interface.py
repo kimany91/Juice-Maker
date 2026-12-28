@@ -85,6 +85,7 @@ class TestChamps(unittest.TestCase):
         self.assertEqual(list(c)[0], "usernames")
         self.assertEqual((c["audio-format"]["genre"], c["audio-format"]["libelle"]), ("choix", "Format audio"))
         self.assertEqual(c["audio-quality"]["bornes"], dict(min=0, max=10, pas=1))
+        self.assertEqual(c["audio-quality"]["reperes"], ["Meilleur", "Moins bon"])
         self.assertEqual(c["update-to"]["groupe"], "technique")
 
     def test_aucune_commande_dans_les_explications(self):

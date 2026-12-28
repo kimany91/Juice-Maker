@@ -171,6 +171,7 @@ a.bouton { color: inherit; text-decoration: none; display: inline-block; }
 .atelier { display: grid; grid-template-columns: minmax(340px, 5fr) minmax(320px, 6fr); min-height: 100%; }
 .atelier > * { padding: 28px 32px 40px; min-width: 0; }
 .atelier > .resultat { background: color-mix(in srgb, var(--clair) 9%, var(--fond)); border-left: 1px solid var(--trait); }
+@media (min-width: 861px) { .atelier { height: 100%; } .atelier > * { overflow: auto; } }
 @media (max-width: 860px) { .atelier { grid-template-columns: 1fr; } .atelier > .resultat { border-left: 0; border-top: 1px solid var(--trait); } }
 .presentation { color: var(--discret); margin: 0 0 22px; max-width: 65ch; }
 .note { background: var(--creux); border-radius: 8px; padding: 10px 14px; margin: 0 0 16px; font-size: 14px; }
@@ -195,6 +196,8 @@ a.bouton { color: inherit; text-decoration: none; display: inline-block; }
 .pas-a-pas input::-webkit-inner-spin-button, .champ .exact::-webkit-inner-spin-button { display: none; }
 .pas-a-pas .bouton { padding: 0 16px; font-size: 18px; }
 .champ input[type=range], .comparer input { appearance: none; background: none; border: 0; padding: 0; height: 28px; cursor: pointer; }
+.champ div > input[type=range] { width: 100%; }
+.reperes { display: flex; justify-content: space-between; font-size: 13px; color: var(--discret); }
 .champ input[type=range]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--jus) var(--rempli), var(--trait) 0); }
 .champ input[type=range]::-moz-range-track { height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--jus) var(--rempli), var(--trait) 0); }
 .champ input[type=range]::-webkit-slider-thumb { appearance: none; width: 24px; height: 24px; margin-top: -7px; border-radius: 50%; background: var(--surface); border: 6px solid var(--accent); box-shadow: 0 1px 4px rgb(10 25 15 / .3); }

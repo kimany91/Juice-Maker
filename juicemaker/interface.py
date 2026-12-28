@@ -8,6 +8,7 @@ Chaque champ reçoit :
     groupe      "principal", "plus", "technique" ou "cache" (géré tout seul)
     libelle     en français quand on connaît le mot ; fr=True signale qu'il n'est plus à traduire
     bornes      {min, max, pas} : le nombre devient un curseur
+    reperes     [gauche, droite] : ce que veulent dire les deux bouts du curseur
     etiquettes  {valeur: texte lisible} pour les choix ; souple=True autorise une autre valeur
     media       image, audio, video, pdf… : ce que la zone de dépôt attend
     style       couleur, hasard, cases, taille : contrôles particuliers
@@ -185,6 +186,19 @@ def _nombre(valeur) -> float | None:
         return None
 
 
+BOUTS = {"best": "Meilleur", "worst": "Moins bon", "slow": "Lent", "slowest": "Lent", "fast": "Rapide", "fastest": "Rapide", "low": "Faible",
+         "lowest": "Faible", "high": "Fort", "highest": "Fort", "weak": "Faible", "strong": "Fort", "none": "Aucun", "off": "Aucun", "full": "Maximum",
+         "small": "Petit", "smallest": "Petit", "large": "Grand", "largest": "Grand"}
+
+
+def reperes(aide: str, plage: dict) -> list[str] | None:
+    """« 0 (best) and 10 (worst) » : sans ces mots, on croirait que pousser à droite améliore."""
+    dits = {float(n): BOUTS[mot.lower()] for n, mot in re.findall(r"(-?\d+(?:\.\d+)?)\s*(?:\(|=|is |for |means )\s*(?:the )?([a-z]+)", aide, re.I)
+            if mot.lower() in BOUTS}
+    bouts = [dits.get(float(plage["min"]), ""), dits.get(float(plage["max"]), "")]
+    return bouts if all(bouts) else None
+
+
 def bornes(c: dict, cle: str) -> dict | None:
     """Plage raisonnable d'un curseur, d'après l'explication, puis le nom, puis la valeur habituelle."""
     aide, defaut, entier = c.get("aide") or "", _nombre(c.get("defaut")), c["genre"] == "entier"
@@ -290,6 +304,7 @@ def habiller_champ(c: dict, contexte: str) -> None:
             c["style"] = "hasard"
         elif not c.get("compteur") and (plage := bornes(c, cle)):
             c["bornes"] = plage
+            c["reperes"] = reperes(brut, plage)
     elif isinstance(c.get("cases"), int) and 2 <= c["cases"] <= 4:
         c["style"] = "cases"
 
