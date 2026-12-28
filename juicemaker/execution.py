@@ -227,15 +227,15 @@ class Execution:
                             threading.Thread(target=self._attendre_page, daemon=True).start()
         self.code = self.processus.wait()
         self.fin = time.time()
-        if self.arret_demande:
-            self.etat = "arrete"
-        else:
-            self.etat = "erreur" if self.code else "termine"
-            if self.code:
+        # L'état change en dernier : dès qu'il est lu, l'explication et les fichiers doivent être là.
+        try:
+            if self.code and not self.arret_demande:
                 self.panne = self._diagnostiquer()
-        self.url = ""
-        if self.avant is not None:
-            self.fichiers = self._nouveaux_fichiers()
+            if self.avant is not None:
+                self.fichiers = self._nouveaux_fichiers()
+        finally:
+            self.url = ""
+            self.etat = "arrete" if self.arret_demande else "erreur" if self.code else "termine"
 
     def _diagnostiquer(self) -> dict | None:
         fin = "\n".join(self.lignes[-120:])

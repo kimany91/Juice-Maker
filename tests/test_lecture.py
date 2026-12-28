@@ -65,6 +65,20 @@ class TestAnalyse(Base):
         self.assertEqual(site_change(pile % (projet / "calcul.py", "IndexError: vide"), projet), "")
         self.assertEqual(site_change("IndexError: sans pile", projet), "")
 
+    def test_etat_annonce_en_dernier(self):
+        import io
+        import threading
+        from unittest import mock
+        from juicemaker.execution import Execution
+        e = Execution.__new__(Execution)
+        e.__dict__.update(processus=mock.Mock(stdout=io.BytesIO(b"x\n"), wait=lambda: 1), entree=dict(genre="console"), url="", _candidats=[],
+                          lignes=[""], retirees=0, _verrou=threading.Lock(), _retour_chariot=False, arret_demande=False, avant={}, etat="demarrage")
+        vus = []
+        e._diagnostiquer = lambda: vus.append(e.etat) or dict(message="cause")
+        e._nouveaux_fichiers = lambda: vus.append(e.etat) or ["a"]
+        e._lire()
+        self.assertEqual((vus, e.etat, e.panne, e.fichiers), (["demarrage"] * 2, "erreur", dict(message="cause"), ["a"]))
+
     def test_code_cache(self):
         from juicemaker.installation import code_cache
         cache = "_=lambda x:__import__('zlib').decompress(__import__('base64').b64decode(x[::-1]));\nexec((_)(b'" + "aB3/" * 300 + "'))\n"
