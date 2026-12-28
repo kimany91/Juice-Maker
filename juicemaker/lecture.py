@@ -13,6 +13,7 @@ n'est exécutée telle quelle dans un terminal.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 from pathlib import Path
@@ -369,15 +370,20 @@ def apercu_distant(texte: str, depot_: str) -> str:
     return apercu(absolu, Path("/inexistant"))
 
 
-def description_github(depot_: str) -> str:
-    """La phrase « About » de la page GitHub."""
+def fiche_github(depot_: str) -> tuple[str, str]:
+    """La phrase « About » de la page GitHub, et la date de la dernière modification (2025-10-28)."""
     from .outils import ErreurJuice, telecharger
 
     try:
-        infos = json.loads(telecharger(f"https://api.github.com/repos/{depot_}"))
-        return str(infos.get("description") or "")[:200]
+        infos = json.loads(telecharger(f"{os.environ.get('JUICE_GITHUB_API', 'https://api.github.com')}/repos/{depot_}"))
+        return str(infos.get("description") or "")[:200], str(infos.get("pushed_at") or "")[:10]
     except (ErreurJuice, ValueError, AttributeError):
-        return ""
+        pass
+    try:  # l'API est limitée par heure, pas ce flux
+        flux = telecharger(f"https://github.com/{depot_}/commits.atom").decode("utf-8", "replace")
+        return "", (re.search(r"<updated>(\d{4}-\d\d-\d\d)", flux) or ["", ""])[1]
+    except ErreurJuice:
+        return "", ""
 
 
 def depot(texte: str, nom: str) -> str:

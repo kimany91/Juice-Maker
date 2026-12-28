@@ -8,6 +8,7 @@ le projet pour construire son interface. Chaque app est entièrement contenue da
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -232,6 +233,7 @@ def decompresser(archive: Path, destination: Path) -> str:
 
 
 ORDRE_PYTHON = ["3.11", "3.10", "3.12", "3.9"]
+DEBUTS_PYTHON = {"3.8": "2020-06-01", "3.9": "2021-06-01", "3.10": "2022-06-01", "3.11": "2023-06-01", "3.12": "2024-03-01"}
 
 
 def creer_env(app: App, version: str) -> None:
@@ -239,15 +241,39 @@ def creer_env(app: App, version: str) -> None:
     outils.supprimer_dossier(app.env)
     outils.creer_env_python(app.env, version, app.commande)
     # Beaucoup de vieux projets utilisent encore pkg_resources, retiré des setuptools récents.
-    pip_installer(app, ["setuptools<81", "wheel", "pip"])
+    app.infos["python_env"] = version
+    pip_installer(app, ["setuptools<81", "wheel", "pip"], epoque=False)
     outils.runtime_msvc(app.python)
 
 
+def options_epoque(date: str, python: str) -> list[str]:
+    """Versions des dépendances telles qu'elles étaient à la date du projet.
+
+    Peu d'auteurs notent les versions exactes : avec celles d'aujourd'hui, leur code casse. PyTorch reste
+    récent, pour reconnaître les cartes graphiques sorties depuis.
+    """
+    try:
+        jour = datetime.date.fromisoformat(date) + datetime.timedelta(days=1)
+    except ValueError:
+        return []
+    # Plus tôt, presque rien n'existait déjà compilé pour cette version de Python.
+    jour = max(jour, datetime.date.fromisoformat(DEBUTS_PYTHON.get(python, "2025-03-01")))
+    if (datetime.date.today() - jour).days < 30:
+        return []
+    libres = [a for nom in ("torch", "torchvision", "torchaudio") for a in ("--exclude-newer-package", f"{nom}=false")]
+    return ["--exclude-newer", jour.isoformat(), *libres]
+
+
 def pip_installer(app: App, arguments: list[str], tolerer=False, dossier=None,
-                  variables=None) -> tuple[int, str]:
-    return app.commande(
-        outils.uv(), "pip", "install", "--no-config", "--python", app.python, *arguments,
-        tolerer=tolerer, dossier=dossier, variables=variables)
+                  variables=None, epoque=True) -> tuple[int, str]:
+    commande = [outils.uv(), "pip", "install", "--no-config", "--python", app.python]
+    options = options_epoque(app.infos.get("date", ""), app.infos.get("python_env", "")) if epoque else []
+    if options:
+        code, sortie = app.commande(*commande, *options, *arguments, tolerer=True, dossier=dossier, variables=variables)
+        if not code:
+            return code, sortie
+        app.noter("— Nouvel essai avec les versions actuelles")
+    return app.commande(*commande, *arguments, tolerer=tolerer, dossier=dossier, variables=variables)
 
 
 def nettoyer_requirements(texte: str, avec_git: bool) -> str:
@@ -563,8 +589,9 @@ def installer(app: App) -> None:
     try:
         if app.infos.get("depot"):
             app.avancer("Lecture de la page GitHub", 6)
-            app.infos["description"] = (lecture.description_github(app.infos["depot"])
-                                        or app.infos["description"])
+            description, date = lecture.fiche_github(app.infos["depot"])
+            app.infos["description"] = description or app.infos["description"]
+            app.infos["date"] = app.infos.get("date") or date
         if app.infos.get("depot") and (app.infos.get("langage") or app.infos.get("de_bureau") or not app.infos["entrees"]):
             app.avancer("Recherche d'une version prête sur GitHub", 20)
             trouve = version_prete.recuperer(app.infos["depot"], app.projet, decompresser, app.noter)
@@ -608,6 +635,13 @@ def installer(app: App) -> None:
     app.enregistrer()
 
 
+def date_du_zip(archive: Path) -> str:
+    """GitHub donne à tous les fichiers du zip la date de la dernière modification du projet."""
+    with zipfile.ZipFile(archive) as z:
+        annee, mois, jour = max(i.date_time for i in z.infolist())[:3]
+    return f"{annee}-{mois:02}-{jour:02}" if annee > 2008 else ""
+
+
 def decrire(projet: Path, nom: str, depot: str) -> dict:
     analyse = analyser(projet, nom)
     page = lecture.page_github(projet)
@@ -639,7 +673,7 @@ def importer(archive: Path, nom_fichier: str, couleurs_prises=(), depot: str = "
         raise
     # La couleur la moins utilisée, pour que les cubes voisins se distinguent.
     couleur = min(range(NOMBRE_COULEURS), key=lambda c: (list(couleurs_prises).count(c), c))
-    app = App(dossier, dict(analyse, etat="installation", erreur="", reglages={}, valeurs={},
+    app = App(dossier, dict(analyse, date=date_du_zip(archive), etat="installation", erreur="", reglages={}, valeurs={},
                             couleur=couleur, creee=time.time()))
     app.enregistrer()
     return app

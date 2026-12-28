@@ -40,6 +40,14 @@ class TestAnalyse(Base):
                 installation.regler_selon_le_pc(app)
             self.assertEqual(app.infos["valeurs"]["a"]["champs"], attendu)
 
+    def test_versions_a_la_date_du_projet(self):
+        from juicemaker.installation import options_epoque
+        self.assertEqual(options_epoque("2025-10-28", "3.11")[:2], ["--exclude-newer", "2025-10-29"])
+        self.assertEqual(options_epoque("2019-01-05", "3.11")[1], "2023-06-01")
+        self.assertIn("torch=false", options_epoque("2025-10-28", "3.11"))
+        for date in ("", "n'importe quoi", "2999-01-01"):
+            self.assertEqual(options_epoque(date, "3.11"), [])
+
     def test_extension_d_un_autre_logiciel(self):
         r = analyse.analyser(self.projet({"addon.py": "import bpy\nif __name__ == '__main__':\n    bpy.x()\n",
                                           "app.py": "import gradio as gr\ngr.Interface(str, 'text', 'text').launch()\n"}, "addon"))
