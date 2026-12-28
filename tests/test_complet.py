@@ -3,6 +3,7 @@
 Par défaut teste le code source ; JUICE_EXE=chemin teste l'exécutable installé.
 """
 
+import http.client
 import json
 import os
 import subprocess
@@ -171,11 +172,25 @@ class TestComplet(unittest.TestCase):
         etat = self.api(f"apps/{app['id']}/journal?entree={urllib.parse.quote(entree['id'])}")
         self.assertNotIn(etat["etat"], FINI, "\n".join(etat["lignes"]))
 
-    @unittest.skipUnless(os.environ.get("JUICE_TEST_RELEASE"), "télécharge le traducteur")
+    def test_corps_non_lu(self):
+        """Un clic sur « Réessayer » ne doit pas abîmer la demande suivante de la même connexion."""
+        connexion = http.client.HTTPConnection(self.adresse.split("//")[1], timeout=20)
+        for methode, chemin, corps in (("POST", "apps/page/reinstaller", "{}"), ("GET", "apps", None)):
+            connexion.request(methode, "/api/" + chemin, corps, {"X-Juice": self.jeton})
+            self.assertNotIn("erreur", json.loads(connexion.getresponse().read()))
+        connexion.close()
+        limite = time.time() + 30
+        while self.api("apps/page")["etat"] == "installation" and time.time() < limite:
+            time.sleep(0.3)
+        self.app("page")
+
+    @unittest.skipUnless(os.environ.get("JUICE_TEST_RELEASE") or os.environ.get("JUICE_EXE"), "télécharge le traducteur")
     def test_traduction(self):
         textes = self.api("traduire", {"textes": ["Upload your photo with `--fast`.", "Submit"]})
         self.assertRegex(textes.get("textes", [str(textes)])[0], "photo.*`--fast`")
         self.assertEqual(textes["textes"][1], "Envoyer")
+        if os.environ.get("JUICE_EXE"):  # livré dans le Setup : rien n'a été téléchargé
+            self.assertFalse((self.dossier / "data/traduction/env").exists())
 
     @unittest.skipUnless(os.environ.get("JUICE_TEST_RELEASE"), "interroge l'API GitHub")
     def test_projet_a_compiler(self):

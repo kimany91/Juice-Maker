@@ -93,7 +93,7 @@ class App:
     def variables(self) -> dict[str, str]:
         """Environnement dans lequel tournent l'installation et le projet."""
         env = outils.env_de_base()
-        chemins = [str(outils.OUTILS)]
+        chemins = [str(d) for d in (outils.EMBARQUE, outils.OUTILS) if d]
         if any(c["type"] == "node" for c in self.infos.get("composants", [])):
             chemins.insert(0, str(outils.node()[0].parent))
         if self.env.exists():
@@ -141,7 +141,8 @@ class App:
         if self.annulee:
             raise Annulee
         if code and not tolerer:
-            raise ErreurJuice(expliquer("\n".join(lignes)) or "Une étape de l'installation a échoué.")
+            cause = next((l for l in lignes if re.match(r"\s*(error|erreur|fatal|ERR!|npm (ERR!|error))\b", l, re.I)), (lignes or [""])[-1]).strip()
+            raise ErreurJuice(expliquer("\n".join(lignes)) or f"Une étape de l'installation a échoué : {cause[:300] or f'code {code}'}")
         return code, "\n".join(lignes)
 
 
@@ -154,6 +155,10 @@ EXPLICATIONS = [
     (r"Microsoft Visual C\+\+ 14|vcvarsall|Unable to find.*cl\.exe|link\.exe",
      "Une dépendance doit être compilée et il manque les « Microsoft C++ Build Tools ». "
      "Installe-les depuis visualstudio.microsoft.com, puis relance l'installation."),
+    (r"invalid peer certificate|certificate verify failed|SELF_SIGNED_CERT|UNABLE_TO_VERIFY",
+     "Un antivirus ou un filtre bloque les téléchargements sécurisés. Mets son analyse HTTPS en pause, puis réessaie."),
+    (r"Access is denied|Accès refusé|os error 5\b|os error 32\b",
+     "Windows a refusé l'accès à un fichier, souvent à cause de l'antivirus. Autorise Juice Maker, puis réessaie."),
     (r"dns error|ENOTFOUND|ETIMEDOUT|error sending request|Could not resolve host|ECONNRESET",
      "Le téléchargement a échoué. Vérifie ta connexion internet puis réessaie."),
     (r"No matching distribution|no version of|not found in the package registry|No solution found",

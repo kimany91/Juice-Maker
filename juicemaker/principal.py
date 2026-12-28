@@ -24,6 +24,11 @@ def main() -> None:
 
         return servir_dossier(int(sys.argv[2]), sys.argv[3])
 
+    if len(sys.argv) >= 3 and sys.argv[1] == "--traducteur":
+        from .traducteur_service import servir
+
+        return servir(sys.argv[2])
+
     outils.preparer_dossiers()
     if INSTALLE:
         # Pas de console dans la version installée : les messages vont dans un fichier.

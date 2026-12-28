@@ -17,7 +17,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pyinstaller==6.16.0 pywebview==6.2.1
+      - run: pip install pyinstaller==6.16.0 pywebview==6.2.1 ctranslate2==4.9.5 sentencepiece==0.2.3
+      - uses: actions/cache@v4
+        with:
+          path: build/embarque
+          key: embarque-${{ hashFiles('juicemaker/traduction.py', 'juicemaker/outils.py', 'installeur/preparer.py') }}
+      - run: python installeur/preparer.py
       - run: pyinstaller --noconfirm installeur/JuiceMaker.spec
       - name: Setup
         shell: pwsh
@@ -75,6 +80,14 @@ jobs:
           "JUICE_EXE=$exe" >> $env:GITHUB_ENV
       - run: pip install playwright pillow
       - run: python tests/test_fenetre.py
+      # Un PC déjà bricolé : vieux uv, réglages uv et pip qui gênent. Juice Maker ne doit pas en dépendre.
+      - name: PC encombré
+        shell: pwsh
+        run: |
+          pip install --target vieux-uv uv==0.5.0
+          "$PWD\vieux-uv\bin" >> $env:GITHUB_PATH
+          "UV_OFFLINE=1", "UV_PYTHON_DOWNLOADS=never", "PIP_INDEX_URL=http://127.0.0.1:9/" >> $env:GITHUB_ENV
+      - run: uv --version
       - run: python tests/test_complet.py
         if: always()
       - uses: actions/upload-artifact@v4

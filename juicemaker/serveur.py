@@ -296,6 +296,8 @@ class Requete(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self._json({"erreur": "Accès refusé."}, 403)
             parties = chemin.strip("/").split("/")[1:]
+            # Lu d'avance : un corps laissé dans la connexion se collerait au début de la demande suivante.
+            self.corps = {} if parties[-1:] in (["importer"], ["deposer"]) else self._lire_corps()
             reponse = self._api(methode, parties, parametres)
             if reponse is not NotImplemented:
                 self._json(reponse if reponse is not None else {"ok": True})
@@ -327,6 +329,9 @@ class Requete(BaseHTTPRequestHandler):
         self._envoyer(200, fichier.read_bytes(), TYPES.get(fichier.suffix, "application/octet-stream"))
 
     def _corps(self) -> dict:
+        return self.corps
+
+    def _lire_corps(self) -> dict:
         taille = int(self.headers.get("Content-Length") or 0)
         if taille > 5_000_000:
             raise ErreurJuice("Requête trop grosse.")

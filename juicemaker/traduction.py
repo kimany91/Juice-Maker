@@ -1,7 +1,7 @@
 """Traduction anglais/français sur l'ordinateur : gratuite, sans compte, rien n'est envoyé en ligne.
 
-Moteur CTranslate2 et modèles OPUS-MT (université d'Helsinki, licence Apache 2.0), téléchargés à la
-première utilisation. Les traductions sont gardées en mémoire et sur le disque.
+Moteur CTranslate2 et modèles OPUS-MT (université d'Helsinki, licence Apache 2.0), livrés dans le Setup
+(voir installeur/preparer.py) ou, en développement, téléchargés à la première utilisation. Les traductions sont gardées en mémoire et sur le disque.
 """
 
 from __future__ import annotations
@@ -16,27 +16,28 @@ import time
 from pathlib import Path
 
 from . import outils
-from .outils import DONNEES, EXE, WINDOWS, ErreurJuice
+from .outils import DONNEES, EMBARQUE, EXE, WINDOWS, ErreurJuice
 
 DOSSIER = DONNEES / "traduction"
 SERVICE = Path(__file__).with_name("traducteur_service.py")
 HF = "https://huggingface.co/"
 MODELES = {
-    "en-fr": (HF + "michaelfeil/ct2fast-opus-mt-en-fr/resolve/55bcef18761227161433d86b81bbbcd9d813b429/", {
-        "config.json": "0c2f6fa2057c7264d052fb4a62ba3476eeae70487acddfa8e779a53a00cbf44c",
-        "shared_vocabulary.txt": "e87446c025bbe57cc4f9ef90fa6e28ab303a2e31479b7355c2a2d3a6a3a43a0a",
+    "en-fr": (HF + "craftwise/ct2-opus-mt-en-fr-int8/resolve/1bd14ddf7b73d0d5ef2dbe4982e2cfdadec9c0f2/", {
+        "config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+        "shared_vocabulary.json": "a157eb51a42817dd1ae4bc46cecf66e591ab32641df936da292bd09f2728631b",
         "source.spm": "173e9f493a668fe396d599e28d414a201193094e6ffd7a4678e5aab0f6d3d838",
         "target.spm": "78d0e717c77053f1c4b856d8661d9cb87c64f083a35418c087b9146300e4f585",
-        "model.bin": "636d926880a6e6e4b773403a5991b50d4dfdfabe49a230e148676a05e99f2bec",
+        "model.bin": "3714b6de0ccd7067adccd76874d2b15aa60918738caaec5692b8af4bb00de597",
     }),
-    "fr-en": (HF + "gaudi/opus-mt-fr-en-ctranslate2/resolve/b88efd065a8720e0beeaba2efd53b1dc9a29cfc0/", {
-        "config.json": "ce02c0c0d02f285d2ff34c80b0867ccb5c4a3b250a275e6d1d2884f5499a6e46",
+    "fr-en": (HF + "craftwise/ct2-opus-mt-fr-en-int8/resolve/a85209987bcca46b0c206c619e435145da62d193/", {
+        "config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
         "shared_vocabulary.json": "a157eb51a42817dd1ae4bc46cecf66e591ab32641df936da292bd09f2728631b",
         "source.spm": "78d0e717c77053f1c4b856d8661d9cb87c64f083a35418c087b9146300e4f585",
         "target.spm": "173e9f493a668fe396d599e28d414a201193094e6ffd7a4678e5aab0f6d3d838",
-        "model.bin": "0dbc6d68e18c1b502c920ff57c380d1f89a9a27cc76c32225934640642c99746",
+        "model.bin": "10a8db66d56d69042d4a902b86950915c547173147fd9949a972c3b2d97c2ddc",
     }),
 }
+PAQUETS = ["ctranslate2==4.9.5", "sentencepiece==0.2.3"]
 INACTIVITE = 600
 
 # Mots d'interface isolés : hors contexte, un traducteur automatique se trompe souvent.
@@ -69,6 +70,18 @@ INTACT = re.compile(
     r"|\b\w+_\w+\b|\b[a-z]+[A-Z]\w*\b|\b[A-Z]\w*[A-Z]\w*\d\w*\b|(?<!\w)[~.]?/[\w./-]+")
 
 
+def telecharger_modeles(dossier: Path) -> None:
+    for sens, (base, fichiers) in MODELES.items():
+        for nom, empreinte in fichiers.items():
+            cible = dossier / sens / nom
+            if cible.exists() and hashlib.sha256(cible.read_bytes()).hexdigest() == empreinte:
+                continue
+            outils.telecharger_fichier(base + nom, cible)
+            if hashlib.sha256(cible.read_bytes()).hexdigest() != empreinte:
+                cible.unlink()
+                raise ErreurJuice("Le traducteur téléchargé est abîmé. Réessaie.")
+
+
 class Traducteur:
     def __init__(self):
         self.verrou = threading.Lock()
@@ -82,6 +95,8 @@ class Traducteur:
         return DOSSIER / "env" / ("Scripts" if WINDOWS else "bin") / f"python{EXE}"
 
     def installe(self) -> bool:
+        if EMBARQUE:
+            return True
         return (DOSSIER / "pret").exists() and self.python.exists()
 
     def installer(self) -> None:
@@ -92,23 +107,15 @@ class Traducteur:
         env = outils.env_de_base()
         for commande in (
                 ["venv", "--python", "3.12", "--managed-python", "--no-project", "--no-config", "--clear", str(DOSSIER / "env")],
-                ["pip", "install", "--no-config", "--python", str(self.python), "ctranslate2==4.9.5", "sentencepiece==0.2.3"]):
+                ["pip", "install", "--no-config", "--python", str(self.python), *PAQUETS]):
             resultat = subprocess.run([outils.uv(), *commande], env=env, capture_output=True, stdin=subprocess.DEVNULL,
                                       creationflags=outils.SANS_CONSOLE, cwd=DOSSIER)
             if resultat.returncode:
                 (DOSSIER / "erreur.txt").write_bytes(resultat.stderr)
                 raise ErreurJuice("Le traducteur n'a pas pu être installé. Vérifie ta connexion internet puis réessaie.")
         outils.runtime_msvc(self.python)
-        for sens, (base, fichiers) in MODELES.items():
-            for nom, empreinte in fichiers.items():
-                cible = DOSSIER / sens / nom
-                if cible.exists() and hashlib.sha256(cible.read_bytes()).hexdigest() == empreinte:
-                    continue
-                self.etape = "Téléchargement du traducteur (300 Mo, une seule fois)"
-                outils.telecharger_fichier(base + nom, cible)
-                if hashlib.sha256(cible.read_bytes()).hexdigest() != empreinte:
-                    cible.unlink()
-                    raise ErreurJuice("Le traducteur téléchargé est abîmé. Réessaie.")
+        self.etape = "Téléchargement du traducteur (une seule fois)"
+        telecharger_modeles(DOSSIER)
         (DOSSIER / "pret").write_text("ok")
         self.etape = ""
 
@@ -117,9 +124,12 @@ class Traducteur:
     def _demander(self, textes: list[str], sens: str) -> list[str]:
         self.installer()
         if self.processus is None or self.processus.poll() is not None:
+            commande = outils.commande_interne("--traducteur", str(EMBARQUE / "traduction")) if EMBARQUE \
+                else [str(self.python), str(SERVICE), str(DOSSIER)]
+            DOSSIER.mkdir(parents=True, exist_ok=True)
             self.processus = outils.demarrer(
-                [str(self.python), str(SERVICE), str(DOSSIER)], env=outils.env_de_base(), cwd=DOSSIER,
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                commande, env=outils.env_de_base(), cwd=DOSSIER,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(DOSSIER / "erreurs.txt", "wb"))
         try:
             self.processus.stdin.write(json.dumps({"textes": textes, "sens": sens}).encode() + b"\n")
             self.processus.stdin.flush()

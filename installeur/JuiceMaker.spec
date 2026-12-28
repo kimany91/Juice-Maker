@@ -1,20 +1,23 @@
-# Construit dist/JuiceMaker/JuiceMaker.exe :  pyinstaller installeur/JuiceMaker.spec
+# Construit dist/JuiceMaker/JuiceMaker.exe :  python installeur/preparer.py && pyinstaller installeur/JuiceMaker.spec
 from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_dynamic_libs
 
 racine = Path(SPECPATH).parent
 
 a = Analysis(
     [str(racine / "juice.py")],
     pathex=[str(racine)],
-    # Ces scripts sont exécutés par un autre Python (celui des projets ou du traducteur) : il leur faut de vrais fichiers.
+    # Ces scripts sont exécutés par un autre Python (celui des projets) : il leur faut de vrais fichiers.
     datas=[
         (str(racine / "juicemaker/web"), "juicemaker/web"),
         (str(racine / "juicemaker/sonde.py"), "juicemaker"),
-        (str(racine / "juicemaker/traducteur_service.py"), "juicemaker"),
+        (str(racine / "build/embarque"), "embarque"),
         (str(racine / "juicemaker/greffon"), "juicemaker/greffon"),
     ],
-    hiddenimports=["webview.platforms.edgechromium", "webview.platforms.winforms"],
-    excludes=["tkinter", "numpy", "PIL", "PyQt5", "PyQt6", "PySide6"],
+    binaries=collect_dynamic_libs("ctranslate2"),
+    hiddenimports=["ctranslate2", "sentencepiece", "webview.platforms.edgechromium", "webview.platforms.winforms"],
+    excludes=["tkinter", "PIL", "torch", "transformers", "PyQt5", "PyQt6", "PySide6"],
 )
 exe = EXE(
     PYZ(a.pure), a.scripts, exclude_binaries=True, name="JuiceMaker", console=False,

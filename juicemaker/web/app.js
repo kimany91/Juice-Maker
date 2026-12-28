@@ -35,7 +35,7 @@ async function api(chemin, corps, brut = false) {
   } catch {
     throw new Error("Juice Maker ne répond plus. Ferme la fenêtre et rouvre-le.");
   }
-  const donnees = await reponse.json();
+  const donnees = await reponse.json().catch(() => ({ erreur: "Juice Maker a reçu une réponse illisible. Réessaie." }));
   if (!reponse.ok) throw new Error(donnees.erreur || "Quelque chose s'est mal passé.");
   return donnees;
 }
@@ -329,7 +329,7 @@ async function enFrancais(textes) {
   let guet = null;
   const { installe } = await api("traducteur");
   if (!installe) {
-    avis("J'installe le traducteur, une seule fois (environ 300 Mo)…");
+    avis("J'installe le traducteur, une seule fois…");
     guet = setInterval(() => avis("Le traducteur s'installe toujours…"), 20000);
   }
   try { return (await api("traduire", { textes })).textes; } finally { clearInterval(guet); }

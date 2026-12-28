@@ -28,6 +28,7 @@ from pathlib import Path
 
 WINDOWS = os.name == "nt"
 INSTALLE = bool(getattr(sys, "frozen", False))  # version empaquetée par PyInstaller
+EMBARQUE = Path(getattr(sys, "_MEIPASS", "")) / "embarque" if INSTALLE else None  # voir installeur/preparer.py
 
 
 def _racine() -> Path:
@@ -47,6 +48,7 @@ CACHE = DONNEES / "cache"
 APPS = RACINE / "apps"
 
 EXE = ".exe" if WINDOWS else ""
+VERSION_UV = "0.14.0"
 SANS_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 _verrou_outils = threading.Lock()
@@ -107,14 +109,16 @@ def _architecture() -> str:
 
 
 def uv() -> str:
-    """Chemin de uv, l'outil qui gère Python et les dépendances. Téléchargé si absent."""
+    """Chemin de uv, l'outil qui gère Python et les dépendances. Livré avec l'app, ou téléchargé.
+
+    Jamais celui déjà présent sur l'ordinateur : trop ancien, il refuse nos options.
+    """
+    if EMBARQUE and (EMBARQUE / f"uv{EXE}").exists():
+        return str(EMBARQUE / f"uv{EXE}")
     with _verrou_outils:
         local = OUTILS / f"uv{EXE}"
         if local.exists():
             return str(local)
-        systeme = shutil.which("uv")
-        if systeme:
-            return systeme
         arch = "aarch64" if _architecture() == "arm64" else "x86_64"
         if WINDOWS:
             nom = f"uv-{arch}-pc-windows-msvc.zip"
@@ -122,7 +126,7 @@ def uv() -> str:
             nom = f"uv-{arch}-apple-darwin.tar.gz"
         else:
             nom = f"uv-{arch}-unknown-linux-gnu.tar.gz"
-        base = "https://github.com/astral-sh/uv/releases/latest/download/"
+        base = f"https://github.com/astral-sh/uv/releases/download/{VERSION_UV}/"
         contenu = telecharger(base + nom)
         verifier_empreinte(contenu, telecharger(base + nom + ".sha256").decode().split()[0], nom)
         OUTILS.mkdir(parents=True, exist_ok=True)
@@ -248,6 +252,9 @@ def env_de_base() -> dict[str, str]:
     for cle in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "CONDA_PREFIX", "UV_PYTHON", "PORT"):
         env.pop(cle, None)
     if INSTALLE:
+        # Les réglages personnels de uv et pip (miroir, mode hors ligne…) casseraient les installations.
+        for cle in [c for c in env if c.upper().startswith(("UV_", "PIP_"))]:
+            env.pop(cle)
         embarque = str(getattr(sys, "_MEIPASS", ""))
         env["PATH"] = os.pathsep.join(
             p for p in env.get("PATH", "").split(os.pathsep) if not p.startswith(embarque))
@@ -264,12 +271,16 @@ def env_de_base() -> dict[str, str]:
         UV_CACHE_DIR=str(CACHE / "uv"),
         UV_PYTHON_INSTALL_DIR=str(OUTILS / "python"),
         UV_NO_PROGRESS="1",
+        UV_HTTP_TIMEOUT="120",
+        UV_TLS_CA_STORE="system,bundled",  # certains antivirus ajoutent leur certificat à Windows
         npm_config_cache=str(CACHE / "npm"),
         npm_config_update_notifier="false",
         npm_config_fund="false",
         npm_config_audit="false",
         NO_COLOR="1",
     )
+    if WINDOWS and not env.get("NODE_OPTIONS"):
+        env["NODE_USE_SYSTEM_CA"] = "1"  # même raison que UV_TLS_CA_STORE
     return env
 
 
