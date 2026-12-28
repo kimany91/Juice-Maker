@@ -157,6 +157,8 @@ EXPLICATIONS = [
      "Installe-les depuis visualstudio.microsoft.com, puis relance l'installation."),
     (r"invalid peer certificate|certificate verify failed|SELF_SIGNED_CERT|UNABLE_TO_VERIFY",
      "Un antivirus ou un filtre bloque les téléchargements sécurisés. Mets son analyse HTTPS en pause, puis réessaie."),
+    (r"os error 448|untrusted mount point",
+     "Windows bloque l'accès à Python. Ferme Juice Maker, rouvre-le avec l'icône du bureau, puis réessaie."),
     (r"Access is denied|Accès refusé|os error 5\b|os error 32\b",
      "Windows a refusé l'accès à un fichier, souvent à cause de l'antivirus. Autorise Juice Maker, puis réessaie."),
     (r"dns error|ENOTFOUND|ETIMEDOUT|error sending request|Could not resolve host|ECONNRESET",

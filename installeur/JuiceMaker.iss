@@ -21,6 +21,9 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
+; Sinon l'app ouverte en fin d'installation hérite de cette protection de Windows, qui lui interdit de
+; suivre le lien de dossier créé par uv vers Python : plus aucun projet Python ne s'installe (erreur 448).
+RedirectionGuard=no
 
 [Languages]
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
@@ -37,10 +40,22 @@ Name: "{autodesktop}\Juice Maker"; Filename: "{app}\JuiceMaker.exe"
 
 [Run]
 Filename: "{app}\JuiceMaker.exe"; Description: "Ouvrir Juice Maker"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\JuiceMaker.exe"; Flags: nowait; Check: OuvrirDemande
 
 [Code]
 const
   CleWebView = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+{ /OUVRIR : ouvre l'app après une installation silencieuse (utilisé par tests/test_ouverture.py). }
+function OuvrirDemande: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/OUVRIR') = 0 then
+      Result := True;
+end;
 
 function WebViewPresent: Boolean;
 var
