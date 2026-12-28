@@ -28,6 +28,12 @@ class Base(unittest.TestCase):
 
 
 class TestAnalyse(Base):
+    def test_extension_d_un_autre_logiciel(self):
+        r = analyse.analyser(self.projet({"addon.py": "import bpy\nif __name__ == '__main__':\n    bpy.x()\n",
+                                          "app.py": "import gradio as gr\ngr.Interface(str, 'text', 'text').launch()\n"}, "addon"))
+        self.assertEqual([e["id"] for e in r["entrees"]], ["app.py"])
+        self.assertNotIn("bpy", r["composants"][0]["imports"])
+
     def test_genres(self):
         attendus = {"pixel-art": "formulaire", "site-flask": "web", "salutations": "formulaire", "quiz": "console",
                     "page": "web", "serveur-node": "web"}

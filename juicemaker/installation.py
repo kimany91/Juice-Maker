@@ -390,9 +390,14 @@ def installer_imports_manquants(app: App, composant: dict) -> None:
         return
     app.avancer("Ajout des dépendances oubliées", max(app.progression, 82))
     paquets = [PAQUETS.get(n, n) for n in manquants]
-    if pip_installer(app, ["--torch-backend", "auto", *paquets], True)[0]:
+    # Sans toucher aux versions déjà en place : un ajout de confort ne doit rien casser.
+    _, liste = app.commande(outils.uv(), "pip", "freeze", "--no-config", "--python", app.python, tolerer=True)
+    figees = app.dossier / "versions.txt"
+    figees.write_text("\n".join(re.findall(r"^[\w.-]+==\S+$", liste, re.M)), encoding="utf-8")
+    options = ["--torch-backend", "auto", "--constraint", figees]
+    if pip_installer(app, [*options, *paquets], True)[0]:
         for paquet in paquets:
-            pip_installer(app, [paquet], True)
+            pip_installer(app, [*options, paquet], True)
 
 
 def installer_ffmpeg(app: App) -> None:
@@ -579,6 +584,23 @@ def installer(app: App) -> None:
     app.enregistrer()
 
 
+def decrire(projet: Path, nom: str, depot: str) -> dict:
+    analyse = analyser(projet, nom)
+    page = lecture.page_github(projet)
+    analyse.update(lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
+                   apercu=lecture.apercu(page, projet), intro=re.sub(r"<[^>]+>|\]\([^)]*\)|[#*`!\[]", " ", page)[:2500], depot=depot or lecture.depot(page, analyse["nom"]))
+    return analyse
+
+
+def relire(app: App) -> None:
+    """« Réessayer » : relit le projet, car une version plus récente de Juice Maker le comprend peut-être mieux."""
+    infos = app.infos
+    if any(c["type"] not in ("python", "node") for c in infos["composants"]):
+        return
+    nouvelle = decrire(app.projet, infos["nom"], infos.get("depot", ""))
+    infos.update({k: v for k, v in nouvelle.items() if k not in ("nom", "description", "depot")})
+
+
 def importer(archive: Path, nom_fichier: str, couleurs_prises=(), depot: str = "") -> App:
     """Crée une app à partir d'un zip. L'installation elle-même se fait ensuite avec installer()."""
     nom = re.sub(r"(\s*\(\d+\))?\.zip$", "", Path(nom_fichier).name, flags=re.I)
@@ -587,13 +609,10 @@ def importer(archive: Path, nom_fichier: str, couleurs_prises=(), depot: str = "
     projet.mkdir(parents=True)
     try:
         racine = decompresser(archive, projet)
-        analyse = analyser(projet, nom if depot or len(racine) < 3 else racine)
+        analyse = decrire(projet, nom if depot or len(racine) < 3 else racine, depot)
     except BaseException:
         outils.supprimer_dossier(dossier)
         raise
-    page = lecture.page_github(projet)
-    analyse.update(lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
-                   apercu=lecture.apercu(page, projet), intro=re.sub(r"<[^>]+>|\]\([^)]*\)|[#*`!\[]", " ", page)[:2500], depot=depot or lecture.depot(page, analyse["nom"]))
     # La couleur la moins utilisée, pour que les cubes voisins se distinguent.
     couleur = min(range(NOMBRE_COULEURS), key=lambda c: (list(couleurs_prises).count(c), c))
     app = App(dossier, dict(analyse, etat="installation", erreur="", reglages={}, valeurs={},

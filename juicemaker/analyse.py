@@ -25,6 +25,8 @@ except ImportError:  # Python < 3.11
 
 from .formulaires import champs_depuis_code
 
+# Modules fournis par un autre logiciel (Blender, Maya…) : ces scripts sont des extensions, pas des programmes.
+LOGICIELS_HOTES = {"bpy", "bmesh", "bgl", "mathutils", "maya", "pymel", "hou", "unreal", "c4d", "nuke", "pcbnew", "gimpfu"}
 DOSSIERS_IGNORES = {
     ".git", ".github", ".vscode", ".idea", "node_modules", "__pycache__", "venv", ".venv", "env",
     "site-packages", "dist", "build", ".next", ".tox", ".mypy_cache", ".pytest_cache", "vendor",
@@ -272,7 +274,7 @@ class CodePython:
         }
         return sorted(
             n for n in noms
-            if n and n not in sys.stdlib_module_names and n not in self.noms_locaux
+            if n and n not in sys.stdlib_module_names and n not in self.noms_locaux and n not in LOGICIELS_HOTES
         )
 
 
@@ -641,6 +643,8 @@ def _entrees_python(python: CodePython, deps: dict, readme: list[str], nom_proje
         if (chemin in couverts or DOSSIERS_DE_TEST & dossiers
                 or chemin.name in ("setup.py", "conftest.py", "__init__.py", "manage.py")
                 or chemin.name.startswith("test_") or chemin.stem.endswith("_test")):
+            continue
+        if LOGICIELS_HOTES & {i.split(".")[0] for i in module.imports}:
             continue
         direct = _cadre([module])
         app_web = module.applications

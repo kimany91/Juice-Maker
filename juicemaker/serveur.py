@@ -451,6 +451,8 @@ class Requete(BaseHTTPRequestHandler):
                 app.infos["francais"] = bool(self._corps().get("actif"))
                 return app.enregistrer()
             case ("POST", "reinstaller"):
+                atelier.arreter(app)
+                installation.relire(app)
                 return atelier.installer(app)
             case ("POST", "supprimer"):
                 return atelier.supprimer(app)
