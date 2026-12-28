@@ -39,6 +39,7 @@ class TestAnalyse(Base):
             with mock.patch.object(installation.shutil, "which", return_value=carte):
                 installation.regler_selon_le_pc(app)
             self.assertEqual(app.infos["valeurs"]["a"]["champs"], attendu)
+            self.assertEqual(any("NVIDIA" in n for n in app.infos["avertissements"]), carte is None)
 
     def test_versions_a_la_date_du_projet(self):
         from juicemaker.installation import options_epoque

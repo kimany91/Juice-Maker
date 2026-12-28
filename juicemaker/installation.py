@@ -562,6 +562,11 @@ def regler_selon_le_pc(app: App) -> None:
     leur module CUDA à compiler, les textures 3D téléchargeraient des dizaines de Go pour finir en erreur."""
     nvidia = bool(shutil.which("nvidia-smi"))
     a_compiler = any("CUDAExtension" in lire_texte(f) for f in app.projet.glob("*/**/setup.py"))
+
+    def prevenir(note: str) -> None:
+        if note not in app.infos["avertissements"]:
+            app.infos["avertissements"].append(note)
+
     for entree in app.infos["entrees"]:
         choisis, champs = {}, (entree.get("formulaire") or {}).get("champs", [])
         if (entree.get("formulaire") or {}).get("sous_requis") or entree["genre"] != "formulaire" and any(c["requis"] for c in champs):
@@ -570,11 +575,10 @@ def regler_selon_le_pc(app: App) -> None:
             cle = champ["cle"].replace("-", "_").lower()
             if cle == "device" and str(champ["defaut"]).startswith("cuda") and not nvidia:
                 choisis[champ["cle"]] = "cpu"
+                prevenir("Pas de carte graphique NVIDIA trouvée : tout se fera sur le processeur. C'est beaucoup plus lent, parfois des heures pour un seul résultat.")
             elif a_compiler and champ["genre"] == "bascule" and re.fullmatch(r"(disable|no|skip)_(tex|texture|textures|texgen)", cle):
                 choisis[champ["cle"]] = True
-                note = "Les textures sont désactivées : elles demandent un module à compiler. Les formes 3D marchent sans."
-                if note not in app.infos["avertissements"]:
-                    app.infos["avertissements"].append(note)
+                prevenir("Les textures sont désactivées : elles demandent un module à compiler. Les formes 3D marchent sans.")
         if choisis:
             valeurs = app.infos["valeurs"].setdefault(entree["id"], {})
             valeurs["champs"] = {**choisis, **valeurs.get("champs", {})}
