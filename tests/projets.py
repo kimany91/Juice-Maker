@@ -129,6 +129,8 @@ print("sans page")
 """
 
 PROJETS = {
+    "avec-serveur": {"main.py": "print('jamais')\n", "requirements.txt": "psycopg2-binary\npymilvus\n",
+                     "docker-compose.yml": "services:\n  db:\n    image: pgvector/pgvector:pg16\n  v:\n    image: milvusdb/milvus:v2.4.0\n"},
     "page-reseau": {"main.py": RESEAU},
     "page-navigateur": {"main.py": NAVIGATEUR},
     "page-muette": {"app.py": MUETTE, "requirements.txt": "flask\n"},

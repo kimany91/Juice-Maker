@@ -147,6 +147,12 @@ class TestComplet(unittest.TestCase):
         self.assertIn("main.py", detail["erreur"])
         self.assertFalse((self.dossier / "apps/code-cache/env").exists())
 
+    def test_serveur_exige_annonce_avant_d_installer(self):
+        detail = self.api("apps/avec-serveur")
+        self.assertEqual(detail["etat"], "echec")
+        self.assertIn("PostgreSQL et Milvus", detail["erreur"])
+        self.assertFalse((self.dossier / "apps/avec-serveur/env").exists())
+
     def test_page_statique(self):
         self.assertIn(b"coucou", OUVREUR.open(self.lancer("page", jusqua=("pret",))["url"]).read())
 

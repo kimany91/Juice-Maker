@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import outils
+from . import lecture, outils
 from .analyse import lire_texte
 from .formulaires import arguments
 from .interface import completer_sorties
@@ -71,6 +71,10 @@ def photographier(racine: Path) -> dict[str, tuple[int, int]]:
 
 # Panne reconnue dans la sortie -> (explication, réparation possible)
 PANNES = [
+    (r"name 'BaseApplication' is not defined|No module named '(?:fcntl|pwd|grp|resource|termios|pty)'",
+     "Ce projet est fait pour Linux : il utilise une fonction qui n'existe pas dans Windows. Le réinstaller n'y changera rien.", "remplacer"),
+    (r"(?i)(?:psycopg|pymysql|mysql|pymongo|milvus|sqlalchemy|asyncpg)[\s\S]{0,1500}(?:connection refused|10061|could not connect|fail(?:ed)? connecting)",
+     "Ce projet cherche une base de données qui n'est pas installée sur ce PC. Juice Maker ne sait pas la fournir.", "remplacer"),
     (r"429 (?:Client Error: )?Too Many Requests", "Le site des modèles refuse pour l'instant : trop de demandes. Attends quelques minutes, puis relance l'app.", ""),
     (r"Error\(s\) in loading state_dict",
      "Une dépendance n'a pas la version que ce projet attend. Clique sur « Réinstaller » ; si ça continue, le projet est incompatible.", "reinstaller"),
@@ -265,11 +269,15 @@ class Execution:
         fin = "\n".join(self.lignes[-120:])
         if message := site_change(fin, self.app.projet, self.app.infos.get("date", "")):
             return dict(message=message, reparation="remplacer", detail="")
+        serveurs = lecture.serveurs_exiges(self.app.projet)
         for motif, message, reparation in PANNES:
             trouve = re.search(motif, fin)
-            if trouve:
+            if trouve and not (serveurs and reparation in ("", "remplacer")):
                 detail = next((g for g in trouve.groups() if g), "") if trouve.groups() else ""
                 return dict(message=message.format(detail), reparation=reparation, detail=detail)
+        if serveurs:
+            return dict(message=f"Ce projet a besoin de {serveurs} : à installer et à régler à part, Juice Maker ne le fait pas. "
+                                "Le relancer n'y changera rien.", reparation="remplacer", detail="")
         return None
 
     # ---------------------------------------------------------------- page web

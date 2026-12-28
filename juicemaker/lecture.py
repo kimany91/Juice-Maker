@@ -431,6 +431,37 @@ def compte_exige(page: str, paquets: set[str] = frozenset()) -> str:
     return "un service en ligne" if any(EXIGE.search(l) and not IA.search(l) and l in page[:6000] for l in fermes) else ""
 
 
+# Serveurs de données à installer à part : (nom, son image Docker, la bibliothèque qui s'y connecte)
+SERVEURS = [
+    ("PostgreSQL", r"postgres|pgvector|timescale|postgis", r"psycopg|asyncpg|pg8000|\"(?:pg|postgres|@prisma/client)\""),
+    ("MySQL", r"mysql|mariadb", r"mysql|mariadb"),
+    ("MongoDB", r"mongo", r"pymongo|motor|mongoengine|beanie|mongoose|\"mongodb\""),
+    ("Milvus", r"milvus", r"milvus"),
+    ("Elasticsearch", r"elasticsearch|opensearch", r"elasticsearch|opensearch"),
+    ("Neo4j", r"neo4j", r"neo4j|neomodel"),
+]
+
+
+def serveurs_exiges(projet: Path) -> str:
+    """Les serveurs de données sans lesquels le projet ne démarre pas (« PostgreSQL et Milvus »), sinon ""."""
+    def lire(*motifs):
+        return "\n".join(lire_texte(f, 200_000) for m in motifs for d in ("", "*/") for f in sorted(projet.glob(d + m))[:5]).lower()
+
+    images = "\n".join(re.findall(r"(?m)^\s*image:\s*(\S+)", lire("docker-compose*.y*ml", "compose*.y*ml")))
+    if not images:
+        return ""
+    paquets = re.sub(r"(?m)^\s*#.*$", "", lire("requirements*.txt", "pyproject.toml", "package.json", "Pipfile"))
+    trouves = [nom for nom, image, paquet in SERVEURS if re.search(image, images) and re.search(paquet, paquets)]
+    if not trouves:
+        return ""
+    # Avec SQLite, le projet sait aussi se débrouiller sans serveur.
+    sources = [f for f in projet.rglob("*") if (f.suffix in (".py", ".js", ".ts", ".md", ".prisma", ".toml") or f.name.startswith(".env"))
+               and "node_modules" not in f.parts and f.is_file()][:1500]
+    if any(re.search(r"(?<![.\w])\w*sqlite", lire_texte(f, 200_000), re.I) for f in sources):  # pas « .sqlite », une extension
+        return ""
+    return " et ".join([", ".join(trouves[:-1]), trouves[-1]] if len(trouves) > 1 else trouves)
+
+
 def equivalent_gratuit(texte: str) -> str:
     """Ce qu'il faut chercher pour faire la même chose sans clé : un dépôt précis, ou des mots, ou ""."""
     texte = " ".join(texte.lower().split())

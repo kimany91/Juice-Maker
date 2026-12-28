@@ -110,6 +110,27 @@ class TestAnalyse(Base):
         self.assertEqual(equivalent_gratuit("Download YouTube videos"), "yt-dlp/yt-dlp")
         self.assertEqual(equivalent_gratuit("The text to speech API for videos, download it"), "text to speech local")
 
+    def test_serveurs_exiges(self):
+        from juicemaker.lecture import serveurs_exiges
+        base = PROJETS["avec-serveur"]
+        self.assertEqual(serveurs_exiges(self.projet(base, "s1")), "PostgreSQL et Milvus")
+        self.assertEqual(serveurs_exiges(self.projet({f"src/{k}": v for k, v in base.items()}, "s2")), "PostgreSQL et Milvus")
+        self.assertEqual(serveurs_exiges(self.projet({**base, "conf.py": "URL = 'sqlite:///a.db'\n"}, "s3")), "")
+        self.assertEqual(serveurs_exiges(self.projet({**base, "requirements.txt": "flask\n# psycopg2\n"}, "s4")), "")
+
+    def test_panne_de_l_app_faite_pour_linux(self):
+        import types
+        from juicemaker.execution import Execution
+        def panne(projet, fin):
+            faux = types.SimpleNamespace(lignes=[fin], app=types.SimpleNamespace(projet=projet, infos={}))
+            return Execution._diagnostiquer(faux)
+        simple, serveur = self.projet({"a.py": "1\n"}, "l1"), self.projet(PROJETS["avec-serveur"], "l2")
+        erreur = "NameError: name 'BaseApplication' is not defined"
+        self.assertIn("Linux", panne(simple, erreur)["message"])
+        self.assertIn("Linux", panne(simple, "ModuleNotFoundError: No module named 'fcntl'")["message"])
+        self.assertIn("PostgreSQL et Milvus", panne(serveur, erreur)["message"])
+        self.assertEqual(panne(serveur, "ModuleNotFoundError: No module named 'six'")["reparation"], "paquet")
+
     def test_code_cache(self):
         from juicemaker.installation import code_cache
         cache = "_=lambda x:__import__('zlib').decompress(__import__('base64').b64decode(x[::-1]));\nexec((_)(b'" + "aB3/" * 300 + "'))\n"
