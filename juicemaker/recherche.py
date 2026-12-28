@@ -280,6 +280,7 @@ def _note(d: dict, mots: set[str], rang: int) -> float:
     note += 10 if PROGRAMME.search(texte) else 0
     note -= 45 if PAS_UN_PROGRAMME.search(texte) else 0
     note -= 18 if POUR_DEVELOPPEURS.search(texte) else 0
+    note -= 20 if re.search(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff]{4}", texte) else 0  # illisible ici
     langue = d.get("language")
     note += 14 if langue in AUTOMATIQUES else -40 if langue in TELEPHONE else -30 if langue is None else -4
     try:

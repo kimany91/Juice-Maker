@@ -158,6 +158,19 @@ class TestComplet(unittest.TestCase):
             time.sleep(0.5)
         self.assertEqual(self.app(app["id"])["depot"], "gabrielecirulli/2048")
 
+    @unittest.skipUnless(os.environ.get("JUICE_TEST_RELEASE") and os.name == "nt", "ouvre un setup Windows")
+    def test_logiciel_publie_en_setup(self):
+        app = self.api("installer", {"depot": "pot-app/pot-desktop"})
+        limite = time.time() + 120
+        while self.api(f"apps/{app['id']}")["etat"] == "installation" and time.time() < limite:
+            time.sleep(1)
+        entree = self.app(app["id"])["entrees"][0]
+        self.assertEqual((entree["titre"], entree["genre"]), ("pot", "bureau"))
+        self.api(f"apps/{app['id']}/lancer", {"entree": entree["id"], "valeurs": {}})
+        time.sleep(4)
+        etat = self.api(f"apps/{app['id']}/journal?entree={urllib.parse.quote(entree['id'])}")
+        self.assertNotIn(etat["etat"], FINI, "\n".join(etat["lignes"]))
+
     @unittest.skipUnless(os.environ.get("JUICE_TEST_RELEASE"), "télécharge le traducteur")
     def test_traduction(self):
         textes = self.api("traduire", {"textes": ["Upload your photo with `--fast`.", "Submit"]})

@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -127,6 +128,7 @@ class Traducteur:
             reponse = {"erreur": str(erreur)}
         if "erreur" in reponse:
             self.arreter()
+            print("Traducteur :", reponse["erreur"], file=sys.stderr)
             raise ErreurJuice("Le traducteur s'est arrêté. Réessaie.")
         return reponse["textes"]
 

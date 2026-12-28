@@ -16,11 +16,16 @@ modeles = {}
 
 def modele(sens):
     if sens not in modeles:
-        chemin = os.path.join(DOSSIER, sens)
+        # Lus ici et passés en mémoire : sous Windows, ces bibliothèques n'ouvrent pas un chemin accentué.
+        contenus = {}
+        for nom in os.listdir(os.path.join(DOSSIER, sens)):
+            with open(os.path.join(DOSSIER, sens, nom), "rb") as fichier:
+                contenus[nom] = fichier.read()
+        source, cible = contenus.pop("source.spm"), contenus.pop("target.spm")
         modeles[sens] = (
-            ctranslate2.Translator(chemin, compute_type="int8", inter_threads=1),
-            sentencepiece.SentencePieceProcessor(model_file=os.path.join(chemin, "source.spm")),
-            sentencepiece.SentencePieceProcessor(model_file=os.path.join(chemin, "target.spm")),
+            ctranslate2.Translator(sens, compute_type="int8", inter_threads=1, files=contenus),
+            sentencepiece.SentencePieceProcessor(model_proto=source),
+            sentencepiece.SentencePieceProcessor(model_proto=cible),
         )
     return modeles[sens]
 

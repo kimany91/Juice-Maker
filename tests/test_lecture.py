@@ -172,10 +172,11 @@ class TestInstallation(Base):
         noms = ["x-x86_64-pc-windows-msvc.zip", "x-x86_64-pc-windows-msvc.zip.sha256", "x-aarch64-pc-windows-msvc.zip",
                 "x-i686-pc-windows-msvc.zip", "x-setup.exe", "x-x86_64-unknown-linux-musl.tar.gz", "x-darwin-arm64.zip"]
         fichiers = [{"name": n} for n in noms]
-        self.assertEqual(version_prete.choisir(fichiers, "windows", "x64")["name"], noms[0])
-        self.assertEqual(version_prete.choisir(fichiers, "windows", "arm64")["name"], noms[2])
-        self.assertEqual(version_prete.choisir(fichiers, "linux", "x64")["name"], noms[5])
-        self.assertIsNone(version_prete.choisir([{"name": "x-darwin.zip"}], "windows", "x64"))
+        self.assertEqual(version_prete.choisir(fichiers, "windows", "x64")[0]["name"], noms[0])
+        self.assertEqual(version_prete.choisir(fichiers, "windows", "arm64")[0]["name"], noms[2])
+        self.assertEqual(version_prete.choisir(fichiers, "linux", "x64")[0]["name"], noms[5])
+        self.assertEqual(version_prete.choisir(fichiers, "windows", "x64")[-1]["name"], "x-setup.exe")
+        self.assertEqual(version_prete.choisir([{"name": "x-darwin.zip"}], "windows", "x64"), [])
 
 
 class TestSonde(Base):
