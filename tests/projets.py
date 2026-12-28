@@ -72,6 +72,21 @@ app.listen(process.env.PORT || 3000);
 """
 
 PROJETS = {
+    # Lit un site qui n'a plus la même forme (sans réseau : la page est écrite ici).
+    "profil-lecteur": {
+        "README.md": "# Profil lecteur\n\nReads a public profile.\n\n```\npython profil.py --username bob\n```\n",
+        "profil.py": """import argparse, re, urllib.request
+SITE = "https://www.exemple.com/@"
+p = argparse.ArgumentParser()
+p.add_argument("--username", required=True, help="Profile username")
+a = p.parse_args()
+page = "<html>nouvelle page</html>"
+print(re.findall("id=__OLD_DATA__", page)[0])
+"""},
+    # Le vrai code est encodé : refusé avant d'installer quoi que ce soit.
+    "code-cache": {
+        "README.md": "# Code cache\n",
+        "main.py": "import base64, zlib\nexec(zlib.decompress(base64.b64decode('" + "aB3x" * 300 + "')))\n"},
     "pixel-art": {
         "pixelize.py": IMAGE,
         "README.md": "# Pixel art\n\nTurn any photo into charming pixel art in one click.\n\n"

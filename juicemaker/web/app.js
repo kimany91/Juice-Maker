@@ -268,7 +268,7 @@ function fiche(f) {
   etatBouton(bouton, f.app ? { id: f.app, etat: "prete" } : envois.get(f.depot));
   return h("article", { class: `fiche jus-${couleurDepot(f.depot)}` }, vue,
     h("div", { class: "texte" }, h("h3", {}, f.nom),
-      h("div", { class: "infos" }, `${f.auteur} · ${nombre(f.etoiles)} étoiles${f.langage ? " · " + f.langage : ""}`),
+      h("div", { class: "infos", title: f.maj ? `Dernière modification : ${f.maj.split("-").reverse().join("/")}` : "" }, `${f.auteur} · ${nombre(f.etoiles)} étoiles${f.langage ? " · " + f.langage : ""}${f.maj ? " · " + f.maj.slice(0, 4) : ""}`),
       h("p", { title: f.description }, (preferences.francais && f.francais) || f.description),
       h("div", { class: "bas" }, bouton, h("button", { class: "lien", onclick: () => pageDepot(f) }, "Voir la page"))));
 }
@@ -772,6 +772,12 @@ function cartePanne(r, relancer) {
     return h("div", { class: "note", role: "status" }, `Il manquait « ${p.detail} ». Je l'installe et je relance…`);
   }
   if (p?.reparation === "reinstaller") boutons.push(h("button", { class: "bouton jus", onclick: action(reinstaller) }, "Réinstaller"));
+  if (p?.reparation === "remplacer") boutons.push(h("button", { class: "bouton jus", onclick: () => {
+    const nom = ouverte.detail.nom.replace(/[-_]+/g, " ");
+    allerAccueil();
+    $("requete").value = nom;
+    chercher("");
+  } }, "Chercher une autre app"));
   return h("div", { class: "panne", role: "alert" },
     h("p", {}, h("strong", {}, "Le programme s'est arrêté sur une erreur.")),
     h("p", {}, p ? p.message : "Le détail est dans les détails techniques. Le mode d'emploi du projet donne parfois la solution."),

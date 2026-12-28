@@ -126,6 +126,17 @@ class TestComplet(unittest.TestCase):
                 self.assertEqual((etat["panne"]["reparation"], etat["panne"]["detail"]), ("paquet", "emoji"))
                 self.assertEqual(self.api("apps/quiz/reparer", {"paquet": "emoji"}), {"ok": True})
 
+    def test_site_qui_a_change(self):
+        etat = self.lancer("profil-lecteur", {"champs": {"username": "bob"}}, ("erreur",))
+        self.assertEqual(etat["panne"]["reparation"], "remplacer")
+        self.assertIn("exemple.com", etat["panne"]["message"])
+
+    def test_code_cache_refuse(self):
+        detail = self.api("apps/code-cache")
+        self.assertEqual(detail["etat"], "echec")
+        self.assertIn("main.py", detail["erreur"])
+        self.assertFalse((self.dossier / "apps/code-cache/env").exists())
+
     def test_page_statique(self):
         self.assertIn(b"coucou", OUVREUR.open(self.lancer("page", jusqua=("pret",))["url"]).read())
 

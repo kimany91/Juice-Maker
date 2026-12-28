@@ -89,6 +89,18 @@ class TestFenetre(unittest.TestCase):
         self.capture("4-outil")
         page.click("text=Mes apps")
 
+        # Un site a changé : l'erreur est expliquée et on peut chercher un autre programme.
+        api("importer?nom=profil-lecteur-main.zip", zipper("profil-lecteur"))
+        page.wait_for_function("() => [...document.querySelectorAll('.cube')].some(c => /rofil/.test(c.textContent) && !/%|nstall/.test(c.textContent))",
+                               timeout=120000)
+        page.click(".cube:has-text('rofil')")
+        page.locator(".atelier input[type=text], .atelier input:not([type])").first.fill("bob")
+        page.click(".atelier button.jus")
+        page.wait_for_selector("text=Chercher une autre app", timeout=60000)
+        self.capture("6-site-change")
+        page.click("text=Chercher une autre app")
+        self.assertRegex(page.input_value("#requete"), "(?i)profil")
+
         page.fill("#requete", "enlever le fond d'une photo")
         page.click("text=Chercher")
         page.wait_for_selector(".fiche, #resultats [role=alert]", timeout=60000)

@@ -584,6 +584,16 @@ def regler_selon_le_pc(app: App) -> None:
             valeurs["champs"] = {**choisis, **valeurs.get("champs", {})}
 
 
+def code_cache(projet: Path) -> str:
+    """Fichier Python dont le vrai code est encodé puis exécuté, pour que personne ne puisse le lire. Sinon ""."""
+    for fichier in sorted(projet.rglob("*.py"))[:3000]:
+        code = lire_texte(fichier)
+        if (re.search(r"\bexec\s*\(", code) and re.search(r"b64decode|b85decode|a85decode|b32decode|marshal|fromhex|zlib|lzma", code)
+                and re.search(r"""exec\s*\([^\n]{0,200}["'][^"'\s]{400}|=\s*b?["'][A-Za-z0-9+/=\\]{2000}""", code)):
+            return fichier.relative_to(projet).as_posix()
+    return ""
+
+
 def installer(app: App) -> None:
     """Installe (ou réinstalle) une app déjà décompressée et analysée."""
     app.annulee = False
@@ -591,6 +601,10 @@ def installer(app: App) -> None:
     app.enregistrer()
     debut = time.time()
     try:
+        if cache := code_cache(app.projet):
+            raise ErreurJuice(
+                f"Je n'installe pas ce projet : son auteur a caché ce que fait le fichier « {cache} ». Impossible de savoir "
+                "s'il est honnête, et c'est une ruse courante des virus. Choisis plutôt un autre projet.")
         if app.infos.get("depot"):
             app.avancer("Lecture de la page GitHub", 6)
             description, date = lecture.fiche_github(app.infos["depot"])

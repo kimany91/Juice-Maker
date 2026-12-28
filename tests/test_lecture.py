@@ -49,6 +49,29 @@ class TestAnalyse(Base):
         for date in ("", "n'importe quoi", "2999-01-01"):
             self.assertEqual(options_epoque(date, "3.11"), [])
 
+    def test_site_qui_a_change(self):
+        from juicemaker.execution import site_change
+        projet = self.projet({"core/lit.py": "import requests\nU = 'https://www.tiktok.com/@x'  # https://github.com/a/b\n",
+                              "calcul.py": "x = []\n"}, "lecteur")
+        pile = 'Traceback (most recent call last):\n  File "%s", line 64, in lit\n    a[0]\n    ~^^^\n%s'
+        lit = projet / "core/lit.py"
+        for erreur in ("IndexError: list index out of range", "KeyError: 'props'", "json.decoder.JSONDecodeError: Expecting value",
+                       "AttributeError: 'NoneType' object has no attribute 'text'"):
+            message = site_change(pile % (lit, erreur), projet, "2020-05-01")
+            self.assertIn("tiktok.com", message, erreur)
+            self.assertIn("2020", message)
+        self.assertEqual(site_change(pile % (lit, "KeyError: 'API_TOKEN'"), projet), "")
+        self.assertEqual(site_change(pile % (lit, "ValueError: non"), projet), "")
+        self.assertEqual(site_change(pile % (projet / "calcul.py", "IndexError: vide"), projet), "")
+        self.assertEqual(site_change("IndexError: sans pile", projet), "")
+
+    def test_code_cache(self):
+        from juicemaker.installation import code_cache
+        cache = "_=lambda x:__import__('zlib').decompress(__import__('base64').b64decode(x[::-1]));\nexec((_)(b'" + "aB3/" * 300 + "'))\n"
+        self.assertEqual(code_cache(self.projet({"a.py": "print(1)\n", "outil/install.py": cache}, "cache")), "outil/install.py")
+        honnete = "import base64\nLOGO = base64.b64decode('" + "aB3/" * 900 + "')\n"
+        self.assertEqual(code_cache(self.projet({"a.py": honnete, "setup.py": "exec(open('version.py').read())\n"}, "honnete")), "")
+
     def test_extension_d_un_autre_logiciel(self):
         r = analyse.analyser(self.projet({"addon.py": "import bpy\nif __name__ == '__main__':\n    bpy.x()\n",
                                           "app.py": "import gradio as gr\ngr.Interface(str, 'text', 'text').launch()\n"}, "addon"))

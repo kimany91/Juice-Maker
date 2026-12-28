@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from . import outils
+from .analyse import lire_texte
 from .formulaires import arguments
 from .interface import completer_sorties
 from .ia_locale import ia
@@ -67,6 +68,35 @@ PANNES = [
      "Une dépendance n'a pas la version que ce projet attend. Clique sur « Réinstaller » ; si ça continue, le projet est incompatible.", "reinstaller"),
     (r"error: (the following arguments are required: [^\n]+)", "Il manque des informations : {0}.", ""),
 ]
+
+
+# Ce que dit Python quand une page web n'a pas la forme attendue, et de quoi reconnaître un programme qui en lit.
+PAGE_INATTENDUE = re.compile(
+    r"^(?:IndexError: |KeyError: |StopIteration|(?:[\w.]+\.)?JSONDecodeError: |(?:Attribute|Type)Error: .*NoneType)", re.M)
+LIT_LE_WEB = re.compile(
+    r"^\s*(?:from|import)\s+(?:[\w., ]*,\s*)?(?:requests|bs4|httpx|aiohttp|cloudscraper|curl_cffi|mechanize|urllib\.request|selenium)\b", re.M)
+SITE = re.compile(r"https?://(?:www\.|m\.)?((?:[a-z0-9-]+\.)+[a-z]{2,})")
+PAS_LE_SITE = re.compile(r"(?:^|\.)(?:github\.com|githubusercontent\.com|python\.org|pypi\.org|w3\.org|google\.com)$")
+
+
+def site_change(fin: str, projet: Path, date: str = "") -> str:
+    """Explication si l'erreur vient d'un site web qui n'a plus la forme que le programme attend, sinon ""."""
+    pile = fin.rpartition("Traceback (most recent call last)")[2]
+    erreur = PAGE_INATTENDUE.search(pile)
+    if not erreur or re.match(r"KeyError: '[A-Z][A-Z0-9_]{3,}'", pile[erreur.start():]):
+        return ""
+    for chemin in reversed(re.findall(r'^\s*File "([^"]+)", line \d+', pile, re.M)):
+        fichier = Path(chemin)
+        if projet not in fichier.parents:
+            continue
+        code = lire_texte(fichier)
+        sites = [s for s in SITE.findall(code) if not PAS_LE_SITE.search(s)]
+        if sites and LIT_LE_WEB.search(code):
+            depuis = f" (projet de {date[:4]})" if date[:4].isdigit() else ""
+            return (f"Ce programme lit les pages de {max(sites, key=sites.count)} et n'y trouve pas ce qu'il cherche. "
+                    "Vérifie d'abord ce que tu as tapé. Si c'est juste, le site a sans doute changé depuis que le programme "
+                    f"a été écrit{depuis} : le réinstaller n'y fera rien, il en faut un plus récent.")
+    return ""
 
 
 class Execution:
@@ -209,6 +239,8 @@ class Execution:
 
     def _diagnostiquer(self) -> dict | None:
         fin = "\n".join(self.lignes[-120:])
+        if message := site_change(fin, self.app.projet, self.app.infos.get("date", "")):
+            return dict(message=message, reparation="remplacer", detail="")
         for motif, message, reparation in PANNES:
             trouve = re.search(motif, fin)
             if trouve:
