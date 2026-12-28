@@ -235,11 +235,14 @@ async function traduireFiches(fiches, numero) {
 }
 
 function dessinerResultats() {
-  const { fiches, tri, suite, page, texte } = quete;
+  const { tri, suite, page, texte } = quete;
+  const direct = quete.fiches.length === 1; // un dépôt demandé par son nom : on ne le cache pas
+  const caches = direct || quete.avecCles ? [] : quete.fiches.filter((f) => f.compte && !f.app);
+  const fiches = quete.fiches.filter((f) => !caches.includes(f));
   const options = [["", "Les plus adaptés"], ["etoiles", "Les plus populaires"], ["recents", "Les plus récents"]];
   $("resultats").replaceChildren(
     h("div", { class: "resume" },
-      h("h2", {}, fiches.length ? `${fiches.length} programmes pour « ${texte} »` : `Rien trouvé pour « ${texte} »`),
+      h("h2", {}, fiches.length ? `${fiches.length} programme${fiches.length > 1 ? "s" : ""} pour « ${texte} »` : `Rien trouvé pour « ${texte} »`),
       h("label", { class: "interrupteur" }, h("input", { type: "checkbox", checked: !!preferences.francais, onchange: action(async (e) => {
         preferences.francais = e.target.checked;
         await api("preferences", { francais: preferences.francais });
@@ -250,6 +253,8 @@ function dessinerResultats() {
       h("button", { class: "bouton", onclick: fermerRecherche }, "Mes apps")),
     fiches.length ? h("div", { class: "fiches" }, fiches.map(fiche))
       : h("div", { class: "attente" }, "Essaie avec d'autres mots, ou plus simplement : « musique », « photo », « jeu d'échecs »…"),
+    caches.length ? h("p", { class: "caches" }, caches.length > 1 ? `${caches.length} autres programmes demandent un compte et une clé. ` : "Un autre programme demande un compte et une clé. ",
+      h("button", { class: "lien", onclick: () => { quete.avecCles = true; dessinerResultats(); } }, "Les montrer")) : "",
     suite ? h("div", { class: "actions" }, h("button", { class: "bouton", onclick: (e) => {
       e.target.disabled = true; e.target.textContent = "Je cherche…"; chercher(tri, page + 1);
     } }, "Chercher plus loin")) : "");
@@ -299,7 +304,9 @@ const actionDepot = action(async (f) => {
   if (f.compte && !f.accepte) {
     const d = dialogue("", `${f.nom} demande un compte`,
       h("p", {}, `D'après sa page, ce programme a besoin d'un compte et d'une clé personnelle (${f.compte}), parfois payants. Sans eux, il ne marchera pas.`),
-      h("div", { class: "actions" }, h("button", { class: "bouton jus", onclick: () => d.close() }, "En choisir un autre"),
+      h("div", { class: "actions" }, f.gratuit
+        ? h("button", { class: "bouton jus", onclick: () => { d.close(); $("requete").value = f.gratuit; chercher(""); } }, "Trouver sans clé")
+        : h("button", { class: "bouton jus", onclick: () => d.close() }, "En choisir un autre"),
         h("button", { class: "bouton", onclick: () => { d.close(); f.accepte = true; actionDepot(f); } }, "Installer quand même")));
     return;
   }
@@ -479,9 +486,19 @@ function barre() {
   return h("header", { class: "barre" },
     h("button", { class: "bouton retour", onclick: allerAccueil }, "← Mes apps"),
     h("span", { class: "pastille", "aria-hidden": "true" }), h("h2", {}, detail.nom), onglets,
-    h("span", { class: "espace" }), h("span", { id: "outils-entree", class: "actions", style: { margin: "0", "flex-wrap": "nowrap" } }),
+    h("span", { class: "espace" }), detail.compte && h("button", { class: "bouton jus", title: `Cette app a besoin d'une clé (${detail.compte})`, onclick: chercherGratuit }, "Trouver sans clé"),
+    h("span", { id: "outils-entree", class: "actions", style: { margin: "0", "flex-wrap": "nowrap" } }),
     prete && h("button", { class: "bouton", onclick: basculerLangue }, detail.francais ? "Version originale" : "Traduire en français"),
     h("div", { class: "menu" }, boutonMenu, menu));
+}
+
+/** Cherche un programme qui fait la même chose sans clé : le dépôt conseillé, ou à défaut le même thème. */
+function chercherGratuit() {
+  const { detail } = ouverte;
+  const mots = detail.gratuit || detail.nom.replace(/[-_]+/g, " ");
+  allerAccueil();
+  $("requete").value = mots;
+  chercher("");
 }
 addEventListener("click", () => { const m = document.querySelector(".menu > div"); if (m) m.hidden = true; });
 // Un clic dans la page intégrée ne remonte pas jusqu'ici, mais il nous fait perdre le focus.
@@ -780,12 +797,7 @@ function cartePanne(r, relancer) {
     return h("div", { class: "note", role: "status" }, `Il manquait « ${p.detail} ». Je l'installe et je relance…`);
   }
   if (p?.reparation === "reinstaller") boutons.push(h("button", { class: "bouton jus", onclick: action(reinstaller) }, "Réinstaller"));
-  if (p?.reparation === "remplacer") boutons.push(h("button", { class: "bouton jus", onclick: () => {
-    const nom = ouverte.detail.nom.replace(/[-_]+/g, " ");
-    allerAccueil();
-    $("requete").value = nom;
-    chercher("");
-  } }, "Chercher une autre app"));
+  if (p?.reparation === "remplacer") boutons.push(h("button", { class: "bouton jus", onclick: chercherGratuit }, "Chercher une autre app"));
   return h("div", { class: "panne", role: "alert" },
     h("p", {}, h("strong", {}, "Le programme s'est arrêté sur une erreur.")),
     h("p", {}, p ? p.message : "Le détail est dans les détails techniques. Le mode d'emploi du projet donne parfois la solution."),
@@ -867,7 +879,7 @@ function vueProgramme(corps) {
       if (entree.genre === "bureau") {
         titre.textContent = "L'app est ouverte dans sa propre fenêtre";
         aide.textContent = "Si tu ne la vois pas, regarde dans la barre des tâches.";
-      } else if (r.integrable) montrerCadre(cle, r.url);
+      } else if (r.integrable) { corps.querySelectorAll(".note").forEach((n) => n.remove()); montrerCadre(cle, r.url); }
       else {
         titre.textContent = "L'app est ouverte dans ton navigateur";
         aide.textContent = "Ce projet refuse d'être affiché à l'intérieur d'une autre fenêtre.";
@@ -878,6 +890,7 @@ function vueProgramme(corps) {
       retirerCadre(cle);
       $("cadres").hidden = true;
       $("cadres").classList.remove("avec-journal");
+      if (entree.genre === "formulaire" || entree.genre === "console") return dessinerApp(); // retour au formulaire
       cube.className = `cube geant jus-${detail.couleur} en-panne`;
       cube.style.setProperty("--niveau", 0);
       aide.textContent = "";
@@ -1042,6 +1055,7 @@ function vueFormulaire(corps) {
   };
   const suivi = () => suivreJournal(id, entree.id, pre, (r) => {
     if (ouverte !== session || !r) return;
+    if (r.url) { vueProgramme(corps); return; } // il a ouvert sa propre page : on la montre
     const marche = enMarche(r.etat), brut = pre.textContent;
     chrono.textContent = duree(r.duree);
     attente.hidden = true;
@@ -1095,6 +1109,7 @@ function vueConsole(corps) {
   const suivi = () => suivreJournal(id, entree.id, pre, (r) => {
     if (ouverte !== session) return;
     if (!r) { go(); return; }
+    if (r.url) { vueProgramme(corps); return; } // il a ouvert sa propre page : on la montre
     const commande = pre.firstChild;
     if (commande?.data.startsWith("$ ")) commande.data = commande.data.replace(/^\$ .*\n?/, "");
     clavier.hidden = !enMarche(r.etat);

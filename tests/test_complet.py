@@ -126,6 +126,16 @@ class TestComplet(unittest.TestCase):
                 self.assertEqual((etat["panne"]["reparation"], etat["panne"]["detail"]), ("paquet", "emoji"))
                 self.assertEqual(self.api("apps/quiz/reparer", {"paquet": "emoji"}), {"ok": True})
 
+    def test_pages_ouvertes_par_le_programme(self):
+        for id_, valeurs, attendu in (("page-reseau", {}, b"page du reseau"), ("page-navigateur", {"champs": {"name": "Bob"}}, b"page de Bob"),
+                                      ("page-muette", {}, b"page muette"), ("option-web", {}, b"page web")):
+            with self.subTest(id_):
+                etat = self.lancer(id_, valeurs, ("pret",))
+                self.assertEqual(OUVREUR.open(etat["url"], timeout=5).read(), attendu)
+                self.assertTrue(etat["integrable"])
+                self.api(f"apps/{id_}/arreter", {"entree": self.app(id_)["entrees"][0]["id"]})
+        self.assertEqual(self.app("option-web")["entrees"][0]["genre"], "web")
+
     def test_site_qui_a_change(self):
         etat = self.lancer("profil-lecteur", {"champs": {"username": "bob"}}, ("erreur",))
         self.assertEqual(etat["panne"]["reparation"], "remplacer")

@@ -256,6 +256,83 @@ def port_ouvert(port: int) -> bool:
         return prise.connect_ex(("127.0.0.1", port)) == 0
 
 
+def adresse_du_pc(ip: str) -> bool:
+    """Cette adresse du réseau est-elle celle de ce PC (et pas d'une box ou d'un autre appareil) ?"""
+    try:
+        with socket.socket() as prise:
+            prise.bind((ip, 0))
+        return True
+    except OSError:
+        return False
+
+
+def _descendants(pid: int) -> set[int]:
+    """Le programme et tous ceux qu'il a lancés."""
+    parents: dict[int, int] = {}
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+
+        class Fiche(ctypes.Structure):
+            _fields_ = [("taille", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                        ("tas", ctypes.c_size_t), ("module", wintypes.DWORD), ("fils", wintypes.DWORD),
+                        ("parent", wintypes.DWORD), ("priorite", wintypes.LONG), ("options", wintypes.DWORD),
+                        ("exe", ctypes.c_wchar * 260)]
+        noyau = ctypes.WinDLL("kernel32")
+        noyau.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        for fonction in (noyau.Process32FirstW, noyau.Process32NextW):
+            fonction.argtypes = [wintypes.HANDLE, ctypes.POINTER(Fiche)]
+        noyau.CloseHandle.argtypes = [wintypes.HANDLE]
+        photo, fiche = noyau.CreateToolhelp32Snapshot(2, 0), Fiche()
+        fiche.taille = ctypes.sizeof(Fiche)
+        suite = noyau.Process32FirstW(photo, ctypes.byref(fiche))
+        while suite:
+            parents[fiche.pid] = fiche.parent
+            suite = noyau.Process32NextW(photo, ctypes.byref(fiche))
+        noyau.CloseHandle(photo)
+    else:
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                parents[int(stat.parent.name)] = int(stat.read_text().rpartition(")")[2].split()[1])
+            except (OSError, ValueError, IndexError):
+                continue
+    famille, avant = {pid}, 0
+    while len(famille) != avant:
+        avant = len(famille)
+        famille |= {fils for fils, parent in parents.items() if parent in famille}
+    return famille
+
+
+def pages_ouvertes(pid: int) -> list[str]:
+    """« adresse:port » où ce programme attend des visiteurs."""
+    try:
+        famille, trouves = _descendants(pid), set()
+        if WINDOWS:
+            sortie = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, errors="replace",
+                                    stdin=subprocess.DEVNULL, creationflags=SANS_CONSOLE, timeout=15).stdout
+            for ligne in sortie.splitlines():
+                mots = ligne.split()
+                # L'état (« LISTENING ») change avec la langue de Windows ; l'adresse d'en face vaut toujours 0.0.0.0:0.
+                if len(mots) >= 4 and mots[0] == "TCP" and mots[2] == "0.0.0.0:0" and mots[-1].isdigit() and int(mots[-1]) in famille:
+                    trouves.add(mots[1])
+        else:
+            prises = set()
+            for numero in famille:
+                for lien in Path(f"/proc/{numero}/fd").glob("*"):
+                    try:
+                        prises.add(os.readlink(lien))
+                    except OSError:
+                        continue
+            for ligne in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+                mots = ligne.split()
+                if mots[3] == "0A" and f"socket:[{mots[9]}]" in prises:
+                    ip, port = mots[1].split(":")
+                    trouves.add(f"{socket.inet_ntoa(bytes.fromhex(ip)[::-1])}:{int(port, 16)}")
+        return sorted({t.replace("0.0.0.0:", "127.0.0.1:") for t in trouves}, key=lambda t: int(t.rpartition(":")[2]))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
 def commande_interne(*arguments: str) -> list[str]:
     """Commande qui relance Juice Maker pour une tâche annexe (voir principal.py)."""
     base = [sys.executable] if INSTALLE else [

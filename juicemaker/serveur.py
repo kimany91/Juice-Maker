@@ -18,7 +18,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, installation, outils
+from . import __version__, installation, lecture, outils
 from .analyse import lire_texte
 from .execution import Execution
 from .ia_locale import ia
@@ -92,6 +92,9 @@ class Atelier:
 
     def detail(self, app: App) -> dict:
         i = app.infos
+        if "compte" not in i and i["etat"] == "prete":  # app installée avec une version plus ancienne
+            installation.chercher_cle(i, app.projet, lecture.page_github(app.projet))
+            app.enregistrer()
         entrees = [habiller(e, i) for e in i["entrees"]]
         titres = [e["titre"] for e in entrees]
         for rang, e in enumerate(entrees):  # deux façons d'ouvrir le même programme
@@ -103,7 +106,7 @@ class Atelier:
             entrees=[{k: e.get(k) for k in ("id", "titre", "genre", "cadre", "formulaire", "compagnon", "exemples", "verbe")}
                      for rang, e in enumerate(entrees) if e["titre"] not in titres[:rang]],
             valeurs=i.get("valeurs", {}), env=[dict(c, valeur=reglages.get(c["cle"], c["defaut"])) for c in i["env"]],
-            ia=app.utilise_ia, francais=bool(i.get("francais")), depot=i.get("depot", ""), apercu=i.get("apercu", ""), dossier=str(app.dossier))
+            compte=i.get("compte", ""), gratuit=i.get("gratuit", ""), ia=app.utilise_ia, francais=bool(i.get("francais")), depot=i.get("depot", ""), apercu=i.get("apercu", ""), dossier=str(app.dossier))
 
     # ---------------------------------------------------------------- actions
 

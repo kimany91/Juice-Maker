@@ -5,6 +5,8 @@ from __future__ import annotations
 import codecs
 import os
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -23,8 +25,27 @@ from .outils import EXE, ErreurJuice
 
 ANSI = re.compile(r"\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][A-Z0-9])")
 URL_LOCALE = re.compile(
-    r"(https?)://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)"
-    r":(\d{2,5})(/[^\s\"'<>)\]]*)?")
+    r"(?:(https?)://|(?<![\w.:/@-]))(localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1?\]|" + re.escape(socket.gethostname()) + r"(?:\.local)?)"
+    r"(?::(\d{2,5})(?!\d))?(/[^\s\"'<>)\]]*)?", re.I)
+
+
+def pages_annoncees(texte: str) -> list[str]:
+    """Adresses de ce PC écrites par un programme, sur « localhost » ou sur l'adresse du réseau (192.168…)."""
+    pages = []
+    for m in URL_LOCALE.finditer(texte):
+        protocole, hote, port, chemin = m[1], m[2].lower(), m[3], (m[4] or "/").rstrip(".,;")
+        if not port and not protocole:
+            continue
+        port = port or ("443" if protocole.lower() == "https" else "80")
+        hotes = [hote] if hote in ("localhost", "[::1]") else ["127.0.0.1"]
+        if hote[0].isdigit() and not hote.startswith(("127.", "0.")):
+            if not outils.adresse_du_pc(hote):
+                continue  # une box, une imprimante… pas ce programme
+            hotes.append(hote)  # il n'écoute peut-être que sur le réseau
+        pages += [f"{(protocole or 'http').lower()}://{h}:{port}{chemin or '/'}" for h in hotes]
+    return list(dict.fromkeys(pages))
+
+
 LIGNES_MAX = 4000
 IGNORES = {".git", "node_modules", "__pycache__", "site-packages", ".venv", "venv", ".next", ".ipynb_checkpoints"}
 
@@ -118,6 +139,7 @@ class Execution:
         self._verrou = threading.Lock()
         self._retour_chariot = False
         self._candidats: list[str] = []
+        self._guet = False
 
         composant = app.infos["composants"][entree["composant"]]
         self.dossier = (app.projet / composant["dossier"]).resolve()
@@ -128,6 +150,8 @@ class Execution:
         env = app.variables()
         env["PYTHONPATH"] = os.pathsep.join(
             str(p) for p in (GREFFON, self.dossier, self.dossier / "src") if p.is_dir())
+        if entree["genre"] != "bureau":
+            env["JUICE_PAGE"] = "1"  # greffon : une page ouverte par le programme arrive ici, pas dans le navigateur
         if entree["genre"] == "web":
             env.update(PORT=str(self.port), GRADIO_SERVER_PORT=str(self.port), HOST="127.0.0.1")
             if composant["type"] == "python":
@@ -216,15 +240,15 @@ class Execution:
                 break
             texte = decodeur.decode(bloc)
             self._ecrire(texte)
-            if self.entree["genre"] in ("web", "console") and not self.url:
+            if self.entree["genre"] != "bureau" and not self.url:
                 reste = (reste + ANSI.sub("", texte))[-2000:]
-                for m in URL_LOCALE.finditer(reste):
-                    hote = "127.0.0.1" if m[2] not in ("localhost", "[::1]") else m[2]
-                    url = f"{m[1]}://{hote}:{m[3]}{(m[4] or '/').rstrip('.,')}"
+                # Le dernier mot peut être coupé en deux (« :80 » puis « 80 ») : on attend la suite.
+                for url in pages_annoncees(re.sub(r"\S+\Z", "", reste)):
                     if url not in self._candidats:
                         self._candidats.append(url)
-                        if self.entree["genre"] == "console":
-                            threading.Thread(target=self._attendre_page, daemon=True).start()
+                if self._candidats and self.entree["genre"] != "web" and not self._guet:
+                    self._guet = True
+                    threading.Thread(target=self._attendre_page, daemon=True).start()
         self.code = self.processus.wait()
         self.fin = time.time()
         # L'état change en dernier : dès qu'il est lu, l'explication et les fichiers doivent être là.
@@ -251,14 +275,23 @@ class Execution:
     # ---------------------------------------------------------------- page web
 
     def _attendre_page(self) -> None:
-        depart = f"http://127.0.0.1:{self.port}/" + self.entree.get("page", "")
+        web = self.entree["genre"] == "web"
+        depart = [f"http://127.0.0.1:{self.port}/" + self.entree.get("page", "")] if web else []
+        debut = prochain = time.time()
+        prochain += 4
         while self.processus.poll() is None and not self.arret_demande and not self.url:
-            for url in [*self._candidats, depart]:
-                if url == depart and self.entree["genre"] == "console":
-                    continue
+            trouves = []
+            if web and time.time() > prochain:
+                # Rien d'annoncé : on regarde quels ports ce programme a ouverts.
+                prochain = time.time() + (2 if time.time() - debut < 60 else 6)
+                trouves = [f"http://{a}/" for a in outils.pages_ouvertes(self.processus.pid)]
+            for url in [*self._candidats, *depart, *trouves]:
                 statut, entetes = self._essayer(url)
                 if statut is None:
                     continue
+                html = statut == 200 and "html" in (entetes.get("Content-Type") or "").lower()
+                if (not web or url in trouves) and not html:
+                    continue  # un service interne, pas une page faite pour toi
                 if statut in (404, 405) and url.count("/") == 3:
                     # Une API sans page d'accueil : sa documentation interactive sert d'interface.
                     autre, entetes_doc = self._essayer(url + "docs")
@@ -266,16 +299,19 @@ class Execution:
                         url, entetes = url + "docs", entetes_doc
                 cadre = (entetes.get("X-Frame-Options") or "").upper()
                 politique = entetes.get("Content-Security-Policy") or ""
-                self.integrable = cadre not in ("DENY", "SAMEORIGIN") and "frame-ancestors" not in politique
+                self.integrable = (cadre not in ("DENY", "SAMEORIGIN") and "frame-ancestors" not in politique
+                                   and not url.startswith("https:"))  # certificat maison : refusé dans un cadre
                 self.url, self.etat = url, "pret"
                 return
             time.sleep(0.4)
 
     @staticmethod
     def _essayer(url: str):
-        sans_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        local = ssl.create_default_context()
+        local.check_hostname, local.verify_mode = False, ssl.CERT_NONE  # seulement des adresses de ce PC
+        ouvreur = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=local))
         try:
-            with sans_proxy.open(urllib.request.Request(url, headers={"Accept": "text/html"}), timeout=5) as r:
+            with ouvreur.open(urllib.request.Request(url, headers={"Accept": "text/html"}), timeout=5) as r:
                 return r.status, r.headers
         except urllib.error.HTTPError as erreur:
             return erreur.code, erreur.headers

@@ -370,10 +370,30 @@ def apercu_distant(texte: str, depot_: str) -> str:
     return apercu(absolu, Path("/inexistant"))
 
 
-# Services en ligne où il faut s'inscrire. OpenAI et ses semblables n'y sont pas : l'IA locale les remplace.
-SERVICES = ("SerpAPI", "Apify", "RapidAPI", "ScraperAPI", "ScrapingBee", "Bright Data", "Zyte", "Shodan", "Hunter.io", "VirusTotal",
-            "ElevenLabs", "Replicate", "fal.ai", "AssemblyAI", "Deepgram", "Stability AI", "Runway", "Twilio", "SendGrid", "Pinecone",
-            "Tavily", "Firecrawl", "Alpha Vantage", "Binance", "Alpaca", "OpenWeatherMap", "TMDB", "Genius", "Last.fm")
+# Services en ligne où il faut s'inscrire -> les bibliothèques qui les appellent.
+# OpenAI et ses semblables n'y sont pas : l'IA locale les remplace.
+SERVICES = {
+    "HikerAPI": ("hikerapi",), "SerpAPI": ("serpapi", "google-search-results"), "Apify": ("apify-client",), "RapidAPI": (),
+    "ScraperAPI": ("scraperapi-sdk",), "ScrapingBee": ("scrapingbee",), "Bright Data": ("brightdata-sdk",), "Zyte": ("zyte-api",),
+    "ScrapeCreators": (), "EnsembleData": ("ensembledata",), "Lamatok": ("lamatok",), "TikAPI": ("tikapi",),
+    "Shodan": ("shodan",), "Hunter.io": ("pyhunter",), "VirusTotal": ("vt-py",), "HaveIBeenPwned": (), "Pipl": ("piplapis-python",),
+    "ElevenLabs": ("elevenlabs",), "Replicate": ("replicate",), "fal.ai": ("fal-client",), "AssemblyAI": ("assemblyai",),
+    "Deepgram": ("deepgram-sdk",), "Stability AI": ("stability-sdk",), "Runway": ("runwayml",), "Twilio": ("twilio",),
+    "SendGrid": ("sendgrid",), "Pinecone": ("pinecone", "pinecone-client"), "Tavily": ("tavily-python",), "Firecrawl": ("firecrawl-py",),
+    "Alpha Vantage": ("alpha-vantage",), "Binance": ("python-binance",), "Alpaca": ("alpaca-py",), "OpenWeatherMap": ("pyowm",),
+    "TMDB": ("tmdbsimple", "tmdbv3api"), "Genius": ("lyricsgenius",), "Last.fm": ("pylast",),
+}
+# Même travail sans clé ni compte : (de quoi parle le projet, dépôt conseillé ou mots à chercher)
+RESEAUX = (r"instagram|tik ?tok|twitter|facebook|linkedin|snapchat|reddit|telegram|discord|pinterest|twitch|youtube|threads|bluesky|"
+           r"mastodon|vk\b|onlyfans|social (?:media|networks?)")
+GRATUITS = [
+    (rf"(?=.*(?:{RESEAUX}))(?=.*(?:osint|usernames?|profiles?|followers?|accounts?|investigat|intelligence|spy))", "soxoj/maigret"),
+    (r"osint|investigat", "soxoj/maigret"),
+    (r"text[- ]to[- ]speech|\btts\b|voice", "text to speech local"),
+    (r"transcri|speech[- ]to[- ]text|subtitle", "speech to text local"),
+    (r"text[- ]to[- ]image|image generat|stable diffusion", "text to image local"),
+    (rf"(?=.*(?:{RESEAUX}|videos?))(?=.*download)", "yt-dlp/yt-dlp"),
+]
 CLE = re.compile(r"\b(?:(?:\w*api|access|secret)[ _-]?(?:keys?|tokens?)|tokens?|credentials)\b", re.I)
 FACULTATIF = re.compile(r"\b(?:optional(?:ly)?|facultati\w+|not (?:required|needed|necessary)|no (?:api )?keys?|without|free of|if you (?:want|wish|prefer)|"
                         r"n(?:o|'t|ot) (?:need|require)|alternatively|or use|instead of)\b", re.I)
@@ -382,20 +402,39 @@ EXIGE = re.compile(r"\b(?:you(?:'ll| will| must)? (?:need|have) (?:to (?:have|ge
 IA = re.compile(r"\b(?:openai|anthropic|claude|gemini|gpt|llm|groq|mistral|deepseek|openrouter|ollama)\b", re.I)
 
 
-def compte_exige(page: str) -> str:
+def paquets_declares(projet: Path) -> set[str]:
+    """Les bibliothèques demandées par le projet."""
+    fichiers = [f for motif in ("requirements*.txt", "*/requirements*.txt", "pyproject.toml", "setup.py", "Pipfile") for f in sorted(projet.glob(motif))[:5]]
+    return paquets_cites("\n".join(lire_texte(f, 200_000) for f in fichiers))
+
+
+def paquets_cites(texte: str) -> set[str]:
+    connus = {p for paquets in SERVICES.values() for p in paquets}
+    texte = re.sub(r"(?m)#.*$", "", texte).lower().replace("_", "-")
+    return {p for p in connus if re.search(rf"(?m)(?:^|[\"'\s,\[]){re.escape(p)}(?=$|[\"'\s\[<>=~!;,])", texte)}
+
+
+def compte_exige(page: str, paquets: set[str] = frozenset()) -> str:
     """Le ou les services en ligne sans lesquels le projet ne sert à rien (« SerpAPI et Apify »), sinon ""."""
-    lignes = [l for l in page.splitlines() if CLE.search(l)]
-    fermes = [l for l in lignes if not FACULTATIF.search(l)]
+    page = re.sub(r"\]\([^)\s]*\)", " ", page).replace("[", "").replace("`", "")  # le texte des liens, sans les adresses
+    page = re.sub(r"  +", " ", page)
+    fermes = [l for l in page.splitlines() if CLE.search(l) and not FACULTATIF.search(l)]
     trouves = []
-    for service in SERVICES:
+    for service, bibliotheques in SERVICES.items():
         motif = re.compile(rf"(?<!\w){re.escape(service)}(?!\w)", re.I)
-        # Cité dans la présentation et avec sa clé : le projet repose dessus.
-        if motif.search(page[:2500]) and any(motif.search(l) for l in fermes) and service.lower() not in map(str.lower, trouves):
+        # Cité avec sa clé, et le projet repose dessus : dans sa présentation, ou dans ses dépendances.
+        if (paquets & set(bibliotheques) or motif.search(page[:2500])) and any(motif.search(l) for l in fermes):
             trouves.append(service)
     if trouves:
         return " et ".join([", ".join(trouves[:-1]), trouves[-1]] if len(trouves) > 1 else trouves)
     # Au-delà du début, c'est une option parmi d'autres.
     return "un service en ligne" if any(EXIGE.search(l) and not IA.search(l) and l in page[:6000] for l in fermes) else ""
+
+
+def equivalent_gratuit(texte: str) -> str:
+    """Ce qu'il faut chercher pour faire la même chose sans clé : un dépôt précis, ou des mots, ou ""."""
+    texte = " ".join(texte.lower().split())
+    return next((conseil for motif, conseil in GRATUITS if re.search(motif, texte)), "")
 
 
 def fiche_github(depot_: str) -> tuple[str, str]:

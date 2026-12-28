@@ -87,6 +87,7 @@ a.bouton { color: inherit; text-decoration: none; display: inline-block; }
 @media (prefers-color-scheme: dark) { .fiche .vue span { color: var(--clair); } }
 .fiche .texte { padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
 .fiche h3 { font-size: 18px; overflow-wrap: anywhere; }
+.caches { margin: 22px 0 0; color: var(--discret); }
 .fiche .exige { font-size: 13px; font-weight: 600; color: var(--alerte); margin-top: 4px; }
 .fiche .infos { color: var(--discret); font-size: 13px; }
 .fiche .texte p { margin: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; }

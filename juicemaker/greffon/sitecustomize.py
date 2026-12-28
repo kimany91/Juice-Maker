@@ -4,6 +4,9 @@
 2. IA locale (si JUICE_IA est défini) : dirige les clients « openai » et « anthropic » vers l'IA
    installée sur l'ordinateur, même quand le projet écrit en dur l'adresse d'un service payant.
 
+3. Pages (si JUICE_PAGE est défini) : quand le projet ouvre lui-même le navigateur sur une adresse de ce PC,
+   il l'annonce à Juice Maker, qui affiche la page dans sa fenêtre.
+
 Doit rester compatible avec Python 3.8 et ne jamais empêcher un projet de démarrer.
 """
 
@@ -72,6 +75,61 @@ if ADRESSE:
     APRES_IMPORT["anthropic"] = detourner(("Anthropic", "AsyncAnthropic"), "")
 
 
+def page_de_ce_pc(adresse):
+    import socket
+    try:
+        from urllib.parse import urlsplit
+        parties = urlsplit(str(adresse))
+        hote = (parties.hostname or "").lower()
+        if parties.scheme not in ("http", "https") or not hote:
+            return False
+        if hote in ("localhost", "0.0.0.0", "::1", "::", socket.gethostname().lower()) or hote.startswith("127."):
+            return True
+        if hote.replace(".", "").isdigit():
+            prise = socket.socket()
+            try:
+                prise.bind((hote, 0))
+                return True
+            finally:
+                prise.close()
+    except Exception:
+        pass
+    return False
+
+
+def annoncer(adresse):
+    try:
+        os.write(1, ("\nPage ouverte : " + str(adresse) + "\n").encode("utf-8", "replace"))
+        return True
+    except OSError:
+        return False
+
+
+def pages_ici(webbrowser):
+    class JuiceMaker(webbrowser.BaseBrowser):
+        def open(self, url, new=0, autoraise=True):
+            if page_de_ce_pc(url):
+                return annoncer(url)
+            for nom in list(webbrowser._tryorder or []):
+                if nom != "juice-maker" and webbrowser.get(nom).open(url, new, autoraise):
+                    return True
+            return False
+
+    webbrowser.register("juice-maker", None, JuiceMaker("juice-maker"), preferred=True)
+
+
+def demarrage_ici():
+    """Windows : os.startfile("http://localhost:…") ouvre aussi le navigateur."""
+    original = getattr(os, "startfile", None)
+    if original:
+        def startfile(chemin, *args, **kwargs):
+            if page_de_ce_pc(chemin):
+                annoncer(chemin)
+                return None
+            return original(chemin, *args, **kwargs)
+        os.startfile = startfile
+
+
 class Renvoi:
     """Fait passer un module pour un autre."""
 
@@ -125,6 +183,9 @@ class Guetteur:
 
 try:
     compat_python()
+    if os.environ.get("JUICE_PAGE"):
+        APRES_IMPORT["webbrowser"] = pages_ici
+        demarrage_ici()
     sys.meta_path.insert(0, Guetteur())
 except Exception as erreur:
     print("Juice Maker : compatibilité désactivée :", erreur, file=sys.stderr)

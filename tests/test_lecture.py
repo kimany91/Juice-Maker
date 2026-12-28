@@ -88,6 +88,28 @@ class TestAnalyse(Base):
                       "# X\nYou don't need an API key.\n", "# X\n" + "texte\n" * 2000 + "This site requires an access token. You need an API key.\n"):
             self.assertEqual(compte_exige(libre), "", libre[:60])
 
+    def test_pages_annoncees(self):
+        from unittest import mock
+        from juicemaker import execution
+        with mock.patch.object(execution.outils, "adresse_du_pc", lambda ip: ip in ("192.168.1.20", "172.20.0.5")):
+            pages = execution.pages_annoncees
+            self.assertEqual(pages("Network: http://192.168.1.20:8501"), ["http://127.0.0.1:8501/", "http://192.168.1.20:8501/"])
+            self.assertEqual(pages("Listening on 172.20.0.5:3000."), ["http://127.0.0.1:3000/", "http://172.20.0.5:3000/"])
+            self.assertEqual(pages("http://localhost:7860/?a=1, http://0.0.0.0:80/x"), ["http://localhost:7860/?a=1", "http://127.0.0.1:80/x"])
+            self.assertEqual(pages("ouvre https://localhost/"), ["https://localhost:443/"])
+            for rien in ("http://192.168.1.1:80", "localhost", "postgres://localhost:5432/db", "moi@127.0.0.1:22", "version 10.0.0.1", "https://github.com:443/a"):
+                self.assertEqual(pages(rien), [], rien)
+
+    def test_equivalent_gratuit(self):
+        from juicemaker.lecture import compte_exige, equivalent_gratuit, paquets_cites
+        self.assertEqual(paquets_cites("flask\nhikerapi==1.8.1  # x\n# shodan\nmy-replicate\n"), {"hikerapi"})
+        page = "# Outil\n" + "texte\n" * 700 + "Paste a [HikerAPI](https://hikerapi.com) key.\n"
+        self.assertEqual((compte_exige(page), compte_exige(page, {"hikerapi"})), ("", "HikerAPI"))
+        for texte in ("Instagram OSINT tool", "TikTok profile scraper", "Find Twitter usernames", "Facebook accounts intelligence", "Snapchat username search"):
+            self.assertEqual(equivalent_gratuit(texte), "soxoj/maigret", texte)
+        self.assertEqual(equivalent_gratuit("Download YouTube videos"), "yt-dlp/yt-dlp")
+        self.assertEqual(equivalent_gratuit("The text to speech API for videos, download it"), "text to speech local")
+
     def test_code_cache(self):
         from juicemaker.installation import code_cache
         cache = "_=lambda x:__import__('zlib').decompress(__import__('base64').b64decode(x[::-1]));\nexec((_)(b'" + "aB3/" * 300 + "'))\n"

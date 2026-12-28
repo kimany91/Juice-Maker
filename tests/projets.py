@@ -71,7 +71,68 @@ app.get("/", (q, r) => r.send("salut de node"));
 app.listen(process.env.PORT || 3000);
 """
 
+# N'écoute que sur l'adresse du réseau (192.168…), pas sur 127.0.0.1.
+RESEAU = """
+import http.server, socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.connect(("8.8.8.8", 53))
+ip = s.getsockname()[0]
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(b"page du reseau")
+    def log_message(self, *a): pass
+serveur = http.server.HTTPServer((ip, 0), Page)
+print("Running on %s:%d" % serveur.server_address, flush=True)
+serveur.serve_forever()
+"""
+# Un outil en ligne de commande qui ouvre lui-même le navigateur, sans rien écrire.
+NAVIGATEUR = """
+import argparse, http.server, webbrowser
+p = argparse.ArgumentParser()
+p.add_argument("--name", default="Kim")
+a = p.parse_args()
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(b"page de " + a.name.encode())
+    def log_message(self, *a): pass
+serveur = http.server.HTTPServer(("127.0.0.1", 0), Page)
+webbrowser.open("http://localhost:%d/" % serveur.server_address[1])
+serveur.serve_forever()
+"""
+# Une app web muette, sur un port imprévisible.
+MUETTE = """
+import logging, socket
+import flask.cli
+from flask import Flask
+logging.disable(logging.CRITICAL)
+flask.cli.show_server_banner = lambda *a: None
+app = Flask(__name__)
+@app.route("/")
+def accueil(): return "page muette"
+if __name__ == "__main__":
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    app.run(host="0.0.0.0", port=port)
+"""
+# Un outil qui propose sa propre page avec --web.
+OPTION_WEB = """
+import argparse, http.server
+p = argparse.ArgumentParser()
+p.add_argument("--color", default="red", help="Colour to use")
+p.add_argument("--web", metavar="PORT", type=int, nargs="?", const=5000, default=None, help="Launch the web interface on the specified port")
+a = p.parse_args()
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(b"page web")
+    def log_message(self, *a): pass
+if a.web: http.server.HTTPServer(("127.0.0.1", a.web), Page).serve_forever()
+print("sans page")
+"""
+
 PROJETS = {
+    "page-reseau": {"main.py": RESEAU},
+    "page-navigateur": {"main.py": NAVIGATEUR},
+    "page-muette": {"app.py": MUETTE, "requirements.txt": "flask\n"},
+    "option-web": {"main.py": OPTION_WEB},
     # Lit un site qui n'a plus la même forme (sans réseau : la page est écrite ici).
     "profil-lecteur": {
         "README.md": "# Profil lecteur\n\nReads a public profile.\n\n```\npython profil.py --username bob\n```\n",

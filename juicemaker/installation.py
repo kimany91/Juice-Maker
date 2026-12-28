@@ -518,6 +518,8 @@ def sonder(app: App) -> None:
     """Demande au projet installé quelles options il accepte, pour créer son formulaire."""
     a_sonder = [e for e in app.infos["entrees"] if e.get("sonde")]
     for rang, entree in enumerate(a_sonder):
+        if entree not in app.infos["entrees"]:
+            continue  # une pièce de la page déjà trouvée
         app.avancer("Création de l'interface", 89 + 9 * rang / len(a_sonder))
         sonde = entree["sonde"]
         dossier = app.projet / app.infos["composants"][entree["composant"]]["dossier"]
@@ -552,9 +554,30 @@ def sonder(app: App) -> None:
             entree["formulaire"] = champs_depuis_aide(texte)
         else:
             app.noter(f"Interface de {entree['titre']} : options lues dans le code\n{texte[-1500:]}")
+        if entree is app.infos["entrees"][0]:
+            ajouter_page_web(app)
     page = lecture.page_github(app.projet)
     for entree in app.infos["entrees"]:
         lecture.adapter(entree, page, app.projet / app.infos["composants"][entree["composant"]]["dossier"])
+
+
+def ajouter_page_web(app: App) -> None:
+    """Un outil en ligne de commande qui sait ouvrir sa propre page (« --web ») : c'est elle qu'on montre d'abord."""
+    entrees = app.infos["entrees"]
+    entree = entrees[0] if entrees else {}
+    formulaire_ = entree.get("formulaire") or {}
+    if entree.get("genre") != "formulaire" or formulaire_.get("sous_requis") or any(c["requis"] for c in formulaire_.get("champs", [])):
+        return
+    for champ in formulaire_.get("champs", []):
+        if (re.fullmatch(r"(?:start|launch|run)?[-_]?(?:web|gui|browser)[-_]?(?:ui|gui|app|server|interface)?|ui|serve", champ["cle"], re.I) and champ["drapeau"]
+                and re.search(r"\bweb[ -]?(?:ui|gui|interface|app|server|page)|\bin (?:the|a|your) browser", champ.get("aide") or "", re.I)
+                and champ["genre"] in ("bascule", "entier")):
+            page = dict(id=entree["id"] + "-web", titre="Interface web", genre="web", cadre="Web", score=entree.get("score", 0) + 1,
+                        composant=entree["composant"], formulaire=None,
+                        commande=[*entree["commande"], champ["drapeau"], *(["{port}"] if champ["genre"] == "entier" else [])])
+            # Ses autres pages sont des pièces de celle-ci.
+            app.infos["entrees"] = [page, *(e for e in entrees if e["genre"] != "web" or e["composant"] != entree["composant"])]
+            return
 
 
 def regler_selon_le_pc(app: App) -> None:
@@ -660,13 +683,22 @@ def date_du_zip(archive: Path) -> str:
     return f"{annee}-{mois:02}-{jour:02}" if annee > 2008 else ""
 
 
+def chercher_cle(infos: dict, projet: Path, page: str) -> None:
+    """Le projet exige-t-il un compte et une clé ? Si oui, on le dit, et on retient quoi chercher à la place."""
+    compte = infos["compte"] = lecture.compte_exige(page, lecture.paquets_declares(projet))
+    infos["gratuit"] = lecture.equivalent_gratuit(f"{infos['nom']} {infos['description']} {page[:3000]}") if compte else ""
+    if compte:
+        note = f"D'après sa page GitHub, ce projet a besoin d'un compte et d'une clé personnelle ({compte}). Sans eux, il ne marchera pas."
+        if note not in infos["avertissements"]:
+            infos["avertissements"].append(note)
+
+
 def decrire(projet: Path, nom: str, depot: str) -> dict:
     analyse = analyser(projet, nom)
     page = lecture.page_github(projet)
     analyse.update(lecture=lecture.etapes_installation(page, projet, analyse["nom"]),
                    apercu=lecture.apercu(page, projet), intro=re.sub(r"<[^>]+>|\]\([^)]*\)|[#*`!\[]", " ", page)[:2500], depot=depot or lecture.depot(page, analyse["nom"]))
-    if compte := lecture.compte_exige(page):
-        analyse["avertissements"].append(f"D'après sa page GitHub, ce projet a besoin d'un compte et d'une clé personnelle ({compte}). Sans eux, il ne marchera pas.")
+    chercher_cle(analyse, projet, page)
     return analyse
 
 

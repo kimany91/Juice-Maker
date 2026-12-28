@@ -29,6 +29,8 @@ BRUT = "https://raw.githubusercontent.com"
 
 # (ce que tape l'utilisateur, sans accents) -> (recherche en anglais, sujet GitHub)
 THEMES: list[tuple[str, str, str]] = [
+    (r"osint|(chercher|trouver|rechercher|retrouver|infos?)\w* .*(pseudos?|profils?|compte)|(pseudos?|profils?)\b.*(reseaux?|instagram|tiktok|twitter|snap|facebook)|reseaux sociaux",
+     "username osint social networks", "osint"),
     (r"(enlever|supprimer|retirer|effacer|detourer|detourage)\w* .*(fond|arriere.?plan)|detour(er|age)|sans fond", "background removal", "background-removal"),
     (r"(agrandir|ameliorer|augmenter|qualite|restaurer|flou|defloute)\w* .*(image|photo|video)|upscal|haute resolution", "image upscaler", "upscaling"),
     (r"(generer|generateur|generation|creer|creation|fabriquer|dessiner)\w* .*(image|photo|dessin|illustration)|image.*(ia|intelligence)", "text to image webui", "stable-diffusion"),
@@ -255,6 +257,14 @@ def _chercher(q: str, tri: str, page: int) -> list[dict]:
     return _api("/search/repositories?" + urllib.parse.urlencode(parametres)).get("items") or []
 
 
+def _brut(chemin: str) -> str:
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{BRUT}/{chemin}", headers={"User-Agent": "juice-maker"}), timeout=8) as reponse:
+            return reponse.read(300_000).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
 def lire_readme(depot: str) -> str:
     for nom in ("README.md", "readme.md", "README.rst"):
         try:
@@ -311,7 +321,8 @@ def _lire_page(fiche: dict) -> float:
         from .analyse import description_du_readme
 
         fiche["description"] = description_du_readme(texte)
-    fiche["compte"] = lecture.compte_exige(texte)
+    fiche["compte"] = lecture.compte_exige(texte, lecture.paquets_cites(_brut(f"{fiche['depot']}/HEAD/requirements.txt")) if fiche["langage"] == "Python" else set())
+    fiche["gratuit"] = lecture.equivalent_gratuit(f"{fiche['nom']} {fiche['description']} {texte[:3000]}") if fiche["compte"] else ""
     bonus = (6 if image else 0) - (45 if fiche["compte"] else 0)  # rien à configurer : les autres d'abord
     commandes = [mots for _, mots in lecture.commandes(texte)]
     lance = any(re.fullmatch(r"python[\d.]*|streamlit|npm|pnpm|yarn|node|npx|uvx?|bun", m[0]) and len(m) > 1
