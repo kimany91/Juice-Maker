@@ -109,7 +109,7 @@ class TestFenetre(unittest.TestCase):
         cadre = page.frame_locator("#cadres iframe:not([hidden])")
         cadre.locator("#saisie").fill("nasa", timeout=60000)
         cadre.locator("#chercher").click()
-        cadre.locator(".reponses li.trouve").first.wait_for(timeout=60000)
+        cadre.locator(".cartes a").first.wait_for(timeout=60000)
         self.capture("7-whereme")
         # Une page d'internet s'affiche dans la fenêtre, et on en revient.
         cadre.locator("h1").evaluate("() => parent.postMessage({ juice: 'voir', adresse: 'https://example.com/' }, '*')")
