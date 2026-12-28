@@ -93,7 +93,10 @@ jobs:
       - name: Installer
         shell: pwsh
         run: |
-          $p = Start-Process .\JuiceMaker-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /OUVRIR /LOG=setup.log" -Wait -PassThru
+          # Pas de -Wait : il attendrait aussi la fermeture de Juice Maker, que le Setup ouvre.
+          $p = Start-Process .\JuiceMaker-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /OUVRIR /LOG=setup.log" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(300000)) { Get-Content setup.log -Tail 40; throw "le Setup ne se termine pas" }
           if ($p.ExitCode) { Get-Content setup.log -Tail 40; exit 1 }
           $exe = "$env:LOCALAPPDATA\Programs\Juice Maker\JuiceMaker.exe"
           if (-not (Test-Path $exe)) { exit 1 }
