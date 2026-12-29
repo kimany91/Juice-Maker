@@ -4,13 +4,16 @@ dans les « Releases » de sa page GitHub, plutôt que d'installer un compilateu
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import os
 import re
 import shutil
 import struct
 import subprocess
 import sys
 import threading
+import zipfile
 from pathlib import Path
 
 from . import outils
@@ -25,6 +28,30 @@ SEPT_ZIP_FICHIERS = {
     "7zr.exe": "27cbe3d5804ad09e90bbcaa916da0d5c3b0be9462d0e0fb6cb54be5ed9030875",
     "7z2501-x64.exe": "78afa2a1c773caf3cf7edf62f857d2a8a5da55fb0fff5da416074c0d28b2b55f",
 }
+
+
+# D3DX, que Windows ne fournit plus et que d'anciens logiciels et jeux réclament. Publié par Microsoft.
+DIRECTX = ("https://www.nuget.org/api/v2/package/Microsoft.DXSDK.D3DX/9.29.952.8", "ead0906ae8a26c18a7525da7490127a2110f7c58f18293738283e30e97c6ea4b")
+
+
+def completer_directx(dossier: Path, noter) -> None:
+    """Pose à côté du programme les fichiers D3DX qu'il demande et que ce PC n'a pas."""
+    systeme = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    demandes = set()
+    for f in [*dossier.glob("*.exe"), *dossier.glob("*.dll")]:
+        demandes |= {m.decode().lower() for m in re.findall(rb"(?i)d3dx(?:9|10|11)_43\.dll|d3dcompiler_43\.dll", f.read_bytes())}
+    if any("d3dx" in d for d in demandes):
+        demandes.add("d3dcompiler_43.dll")
+    manquants = {d for d in demandes if not (dossier / d).exists() and not (systeme / d).exists()}
+    if not manquants:
+        return
+    noter("Ajout de DirectX : " + ", ".join(sorted(manquants)))
+    contenu = outils.telecharger(DIRECTX[0])
+    outils.verifier_empreinte(contenu, DIRECTX[1], "DirectX")
+    with zipfile.ZipFile(io.BytesIO(contenu)) as z:
+        for nom in z.namelist():
+            if nom.startswith("build/native/release/bin/x64/") and nom.rsplit("/", 1)[1].lower() in manquants:
+                (dossier / nom.rsplit("/", 1)[1]).write_bytes(z.read(nom))
 
 
 def choisir(fichiers: list[dict], systeme: str, arch: str) -> list[dict]:
@@ -143,7 +170,7 @@ def derniere_version(depot: str, directe: str = "") -> dict:
         return toutes[0]
 
 
-def recuperer(depot: str, projet: Path, decompresser, noter=lambda ligne: None, directe: str = "", programme: str = "") -> tuple[dict, list[dict]] | None:
+def recuperer(depot: str, projet: Path, decompresser, noter=lambda ligne: None, directe: str = "", programme: str = "", de_bureau: bool = False) -> tuple[dict, list[dict]] | None:
     """Télécharge la version prête et renvoie (composant, entrées), ou None s'il n'y en a pas."""
     systeme = "windows" if WINDOWS else "darwin" if sys.platform == "darwin" else "linux"
     try:
@@ -170,20 +197,24 @@ def recuperer(depot: str, projet: Path, decompresser, noter=lambda ligne: None, 
             continue
         finally:
             archive.unlink(missing_ok=True)
-        if trouve := entrees(projet, depot.split("/")[1], programme):
+        if trouve := entrees(projet, depot.split("/")[1], programme, de_bureau):
+            if WINDOWS and trouve[1][0]["genre"] == "bureau" and outils._architecture() == "x64":
+                completer_directx((projet / trouve[1][0]["id"]).parent, noter)
             return trouve
     outils.supprimer_dossier(projet / DOSSIER)
     return None
 
 
-def entrees(projet: Path, nom: str, programme: str = "") -> tuple[dict, list[dict]] | None:
+def entrees(projet: Path, nom: str, programme: str = "", de_bureau: bool = False) -> tuple[dict, list[dict]] | None:
     trouves = []
     for f in (projet / DOSSIER).rglob("*"):
         profondeur = len(f.relative_to(projet).parts)
         executable = f.suffix.lower() == ".exe" if WINDOWS else (
             f.is_file() and not f.suffix and f.stat().st_mode & 0o111 and f.read_bytes()[:4] == b"\x7fELF")
         if executable and profondeur <= 4 and "resources" not in f.parts and not re.search(r"unins|crash|redist|helper|updater|elevate|webview2setup|createdump", f.name, re.I):
-            trouves.append((f.stem.lower() != nom.lower(), profondeur, -f.stat().st_size, f))
+            # Un logiciel à fenêtre est parfois livré avec ses outils (Jan et bun.exe) : ils passent après.
+            outil = de_bureau and WINDOWS and not programme and not fenetre_graphique(f)
+            trouves.append((outil, f.stem.lower() != nom.lower(), profondeur, -f.stat().st_size, f))
     resultat = []
     for rang, (*_, f) in enumerate(sorted(trouves)[:4]):
         relatif = f.relative_to(projet).as_posix()

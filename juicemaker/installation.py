@@ -691,7 +691,7 @@ def installer(app: App) -> None:
             app.infos["date"] = app.infos.get("date") or date
         if app.infos.get("depot") and not app.infos.get("sur_mesure") and (app.infos.get("langage") or app.infos.get("de_bureau") or not app.infos["entrees"]):
             app.avancer("Recherche d'une version prête sur GitHub", 20)
-            trouve = version_prete.recuperer(app.infos["depot"], app.projet, decompresser, app.noter, app.infos.get("version", ""), app.infos.get("programme", ""))
+            trouve = version_prete.recuperer(app.infos["depot"], app.projet, decompresser, app.noter, app.infos.get("version", ""), app.infos.get("programme", ""), bool(app.infos.get("de_bureau")))
             if trouve:
                 app.infos.update(composants=[trouve[0]], entrees=trouve[1])
         composants = app.infos["composants"]

@@ -66,7 +66,7 @@ EPINGLES = [
     dict(cle="joplin", nom="Joplin", depot="laurent22/joplin", couleur=3, phrase="Range tes notes et tes listes"),
     dict(cle="drawio", nom="draw.io", depot="jgraph/drawio-desktop", couleur=0, phrase="Dessine des schémas et des plans"),
     dict(cle="keepassxc", nom="KeePassXC", depot="keepassxreboot/keepassxc", couleur=2, phrase="Garde tes mots de passe en sécurité"),
-    dict(cle="openhuman", nom="OpenHuman", depot="tinyhumansai/openhuman", couleur=1, phrase="Un assistant IA qui agit sur ton PC"),
+    dict(cle="openhuman", nom="OpenHuman", depot="tinyhumansai/openhuman", couleur=1, phrase="Un assistant IA qui agit sur ton PC (compte demandé)"),
     dict(cle="notepadpp", nom="Notepad++", depot="notepad-plus-plus/notepad-plus-plus", couleur=4, phrase="Un bloc-notes bien plus puissant"),
 ]
 # Ce que Windows peut ouvrir d'un clic. Tout le reste est seulement montré dans son dossier : rien ne s'exécute par surprise.

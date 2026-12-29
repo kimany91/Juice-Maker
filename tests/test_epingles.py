@@ -3,10 +3,10 @@
 JUICE_EPINGLES=ytdlp,rembg n'en essaie que certaines. Les logiciels à fenêtre ne s'essaient que sous Windows.
 """
 
+import glob
 import http.server
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -59,7 +59,7 @@ class Epingles(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dossier = Path(tempfile.mkdtemp(prefix="juice é ")).resolve()
-        cls.processus = subprocess.Popen([sys.executable, str(RACINE / "juice.py"), "--serveur"], env={**os.environ, "JUICE_RACINE": str(cls.dossier)}, stdout=subprocess.PIPE)
+        cls.processus = subprocess.Popen([sys.executable, str(RACINE / "juice.py"), "--serveur"], env={**os.environ, "JUICE_RACINE": str(cls.dossier), "QT_DEBUG_PLUGINS": "1"}, stdout=subprocess.PIPE)
         cls.adresse, cls.jeton = json.loads(cls.processus.stdout.readline())["adresse"].split("/#")
         cls.api("apps/whereme/supprimer", {})
         cls.ids = {e["cle"]: cls.api("installer", dict(depot=e["depot"]))["id"] for e in EPINGLES if e["cle"] in VOULUES}
@@ -209,13 +209,15 @@ class Epingles(unittest.TestCase):
                 print(e["cle"], entree["titre"], etat["etat"], neuves, flush=True)
                 if os.name == "nt":
                     self.photographier(e["cle"])
+                    if etat["etat"] == "erreur" and e["cle"] != "scrcpy" or "#32770" in [c for _, c in neuves]:
+                        self.examiner(self.dossier / "apps", entree["id"], etat)
                 self.api(f"apps/{id_}/arreter", dict(entree=entree["id"]))
                 if e["cle"] == "scrcpy":  # pas de téléphone ici : il doit le dire
                     self.assertIn("téléphone", (etat["panne"] or {}).get("message", ""), etat)
                     continue
                 self.assertNotEqual(etat["etat"], "erreur", etat)
                 self.assertTrue(neuves or os.name != "nt", f"aucune fenêtre : {etat}")
-                self.assertFalse([t for t, classe in neuves if classe == "#32770" and re.search(r"error|erreur|failed|exception", t, re.I)], "le logiciel affiche une erreur")
+                self.assertNotIn("#32770", [classe for _, classe in neuves], "le logiciel affiche un message d'erreur")
 
     def test_pages(self):
         for e in EPINGLES:
@@ -223,6 +225,23 @@ class Epingles(unittest.TestCase):
                 with self.subTest(e["cle"]):
                     page = demander(self.ouvrir(e["cle"]) + "/", brut=True, Accept="text/html")
                     self.assertIn(b"<script", page)
+
+    def examiner(self, apps, programme, etat):
+        """Pourquoi ce logiciel ne démarre pas : ce qu'il dit et les .dll qui lui manquent."""
+        import pefile
+        print("\n".join(etat["lignes"][-80:]))
+        exe = next(apps.glob(f"*/projet/{glob.escape(programme)}"))
+        print("dossier :", exe, sorted(f.name for f in exe.parent.iterdir())[:60])
+        a_voir, vus = [exe], set()
+        while a_voir:
+            for i in getattr(pefile.PE(a_voir.pop()), "DIRECTORY_ENTRY_IMPORT", []):
+                nom = i.dll.decode().lower()
+                if nom not in vus:
+                    vus.add(nom)
+                    if (exe.parent / nom).exists():
+                        a_voir.append(exe.parent / nom)
+                    elif not nom.startswith(("api-ms", "ext-ms")) and not (Path(os.environ["SystemRoot"]) / "System32" / nom).exists():
+                        print("MANQUE :", nom)
 
     def photographier(self, nom):
         try:

@@ -176,6 +176,9 @@ class Execution:
         env = app.variables()
         env["PYTHONPATH"] = os.pathsep.join(
             str(p) for p in (GREFFON, self.dossier, self.dossier / "src") if p.is_dir())
+        if composant["type"] == "executable" and entree["genre"] == "bureau":  # FreeCAD et d'autres ont leur propre Python, à ne pas dérégler
+            for cle in ("PYTHONPATH", "PYTHONUTF8", "PYTHONIOENCODING"):
+                env.pop(cle, None)
         if entree["genre"] != "bureau":
             env["JUICE_PAGE"] = "1"  # greffon : une page ouverte par le programme arrive ici, pas dans le navigateur
         if entree["genre"] == "web":
