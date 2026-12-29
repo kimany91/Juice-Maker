@@ -111,6 +111,9 @@ class App:
         env.update(self.infos.get("auto", {}))
         env.update({k: v for k, v in self.infos.get("reglages", {}).items() if v})
         env.update(services.variables(self))
+        if self.infos.get("sur_mesure"):
+            from . import epingles
+            env.update(epingles.variables(self))
         return env
 
     @property
@@ -681,12 +684,12 @@ def installer(app: App) -> None:
             raise ErreurJuice(
                 f"Ce projet a besoin de {manquants} : à installer et à régler à part, Juice Maker ne le fait pas. Sans ça, il ne "
                 "démarrera sûrement pas. Je me suis arrêté avant de télécharger le reste. « Réessayer » l'installe quand même.")
-        if app.infos.get("depot"):
+        if app.infos.get("depot") and not app.infos.get("epingle"):
             app.avancer("Lecture de la page GitHub", 6)
             description, date = lecture.fiche_github(app.infos["depot"])
             app.infos["description"] = description or app.infos["description"]
             app.infos["date"] = app.infos.get("date") or date
-        if app.infos.get("depot") and (app.infos.get("langage") or app.infos.get("de_bureau") or not app.infos["entrees"]):
+        if app.infos.get("depot") and not app.infos.get("sur_mesure") and (app.infos.get("langage") or app.infos.get("de_bureau") or not app.infos["entrees"]):
             app.avancer("Recherche d'une version prête sur GitHub", 20)
             trouve = version_prete.recuperer(app.infos["depot"], app.projet, decompresser, app.noter)
             if trouve:
@@ -765,7 +768,7 @@ def decrire(projet: Path, nom: str, depot: str) -> dict:
 def relire(app: App) -> None:
     """« Réessayer » : relit le projet, car une version plus récente de Juice Maker le comprend peut-être mieux."""
     infos = app.infos
-    if infos.get("integree") or any(c["type"] not in ("python", "node") for c in infos["composants"]):
+    if infos.get("integree") or infos.get("epingle") or any(c["type"] not in ("python", "node") for c in infos["composants"]):
         return
     nouvelle = decrire(app.projet, infos["nom"], infos.get("depot", ""))
     infos.update({k: v for k, v in nouvelle.items() if k not in ("nom", "description", "depot")})

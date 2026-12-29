@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier</title>
+<link rel="stylesheet" href="/atelier.css">
+</head>
+<body>
+<aside id="cote">
+  <nav id="dossiers" aria-label="Dossiers"></nav>
+  <button class="discret" id="nouveau">Nouveau dossier</button>
+  <button class="discret" id="windows">Voir dans Windows</button>
+</aside>
+<main id="principal">
+  <form id="composer"></form>
+  <section id="travaux" aria-label="En cours" hidden></section>
+  <section id="bibliotheque" aria-label="Mes fichiers">
+    <header class="outils">
+      <nav id="fil" aria-label="Emplacement"></nav>
+      <input type="search" id="mot" placeholder="Chercher" aria-label="Chercher dans mes fichiers">
+      <select id="tri" aria-label="Trier">
+        <option value="date">Récents d'abord</option><option value="nom">De A à Z</option><option value="taille">Les plus gros</option>
+      </select>
+    </header>
+    <div id="table" hidden></div>
+    <div id="grille" role="listbox" aria-multiselectable="true" aria-label="Fichiers et dossiers" tabindex="0"></div>
+    <p id="vide" hidden></p>
+  </section>
+</main>
+<div id="barre-choix" hidden></div>
+<div id="menu" role="menu" hidden></div>
+<div id="lecteur" role="dialog" aria-modal="true" hidden></div>
+<dialog id="dialogue"></dialog>
+<div id="avis" role="status" aria-live="polite"></div>
+<input type="file" id="fichiers" multiple hidden>
+<script src="/atelier.js" type="module"></script>
+</body>
+</html>

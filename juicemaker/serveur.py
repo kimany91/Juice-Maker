@@ -18,7 +18,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, installation, lecture, outils, services
+from . import __version__, epingles, installation, lecture, outils, services
 from .analyse import lire_texte
 from .execution import Execution
 from .ia_locale import ia
@@ -84,6 +84,14 @@ class Atelier:
                 with open(outils.DONNEES / "erreurs.log", "a", encoding="utf-8") as f:
                     traceback.print_exc(file=f)
 
+        for app in list(self.apps.values()):
+            try:
+                if (r := epingles.recette(app)) and epingles.installer_fichiers(r, app.projet) and app.infos["etat"] == "prete":
+                    self.installer(app)
+            except OSError:
+                with open(outils.DONNEES / "erreurs.log", "a", encoding="utf-8") as f:
+                    traceback.print_exc(file=f)
+
     def ia_utilisee(self) -> bool:
         return any(x.en_cours and x.app.utilise_ia for x in list(self.executions.values()))
 
@@ -108,8 +116,8 @@ class Atelier:
         return dict(
             id=app.id, nom=i["nom"], description=i["description"], couleur=i["couleur"], etat=i["etat"],
             erreur=i.get("erreur", ""), icone=bool(i.get("icone")), etape=app.etape,
-            progression=round(app.progression, 1), cadre="JuiceMaker" if i.get("integree") else dict(web="App web", bureau="Logiciel").get(i["entrees"][0]["genre"], "Outil") if i["entrees"] else "",
-            integree=bool(i.get("integree")), actives=self.en_cours(app), creee=i.get("creee", 0))
+            progression=round(app.progression, 1), cadre="JuiceMaker" if i.get("integree") else "Interface sur mesure" if i.get("sur_mesure") else dict(web="App web", bureau="Logiciel").get(i["entrees"][0]["genre"], "Outil") if i["entrees"] else "",
+            integree=bool(i.get("integree")), sur_mesure=bool(i.get("sur_mesure")), depot=i.get("depot", ""), actives=self.en_cours(app), creee=i.get("creee", 0))
 
     def detail(self, app: App) -> dict:
         i = app.infos
@@ -130,7 +138,7 @@ class Atelier:
             entrees=[{k: e.get(k) for k in ("id", "titre", "genre", "cadre", "formulaire", "compagnon", "exemples", "verbe")}
                      for rang, e in enumerate(entrees) if e["titre"] not in titres[:rang]],
             valeurs=i.get("valeurs", {}), env=[dict(c, valeur=reglages.get(c["cle"], c["defaut"])) for c in i["env"] if c["cle"] not in fournis],
-            compte=i.get("compte", ""), manque=i.get("manque", ""), gratuit=i.get("gratuit", ""), ia=app.utilise_ia, francais=bool(i.get("francais")), depot=i.get("depot", ""), apercu=i.get("apercu", ""), dossier=str(app.dossier))
+            compte=i.get("compte", ""), manque=i.get("manque", ""), gratuit=i.get("gratuit", ""), ia=app.utilise_ia, francais=bool(i.get("francais")), bibliotheque=str(epingles.bibliotheque(app)) if i.get("sur_mesure") else "", apercu=i.get("apercu", ""), dossier=str(app.dossier))
 
     # ---------------------------------------------------------------- actions
 
@@ -145,9 +153,19 @@ class Atelier:
         """Télécharge un dépôt trouvé par la recherche et l'installe, sans quitter l'app."""
         if not re.fullmatch(r"[\w-]+/[\w.-]+", depot):
             raise ErreurJuice("Adresse de dépôt invalide.")
-        existante = next((a for a in self.apps.values() if a.infos.get("depot", "").lower() == depot.lower()), None)
-        if existante:
-            return existante
+        epingle = epingles.trouver(depot)
+        depots = [d.lower() for d in ([epingle["depot"], *epingle.get("autres", [])] if epingle else [depot])]
+        with self.verrou:
+            existante = next((a for a in self.apps.values() if a.infos.get("depot", "").lower() in depots), None)
+            if existante and (not epingle or "paquets" not in epingle or existante.infos.get("sur_mesure") or existante.infos["etat"] == "installation"):
+                return existante
+            if epingle:
+                if existante:
+                    self.arreter(existante)
+                app = epingles.convertir(existante, epingle) if existante else epingles.creer(epingle)
+                self.apps[app.id] = app
+                self.installer(app)
+                return app
         archive = outils.CACHE / f"import-{secrets.token_hex(6)}.zip"
         try:
             outils.telecharger_fichier(f"https://codeload.github.com/{depot}/zip/HEAD", archive)
@@ -394,13 +412,15 @@ class Requete(BaseHTTPRequestHandler):
                     return atelier.resume(atelier.importer(archive, parametres.get("nom", "projet.zip")))
                 finally:
                     archive.unlink(missing_ok=True)
+            case ("GET", ["epingles"]):
+                return epingles.liste()
             case ("GET", ["chercher"]):
                 resultat = recherche.chercher(
                     parametres.get("q", ""), parametres.get("tri", ""), int(parametres.get("page", 1)),
                     traducteur.en_anglais if traducteur.installe() else None)
                 installes = {a.infos.get("depot", "").lower(): a.id for a in list(atelier.apps.values())}
                 return dict(resultat, resultats=[
-                    dict(f, app=installes.get(f["depot"].lower(), "")) for f in resultat["resultats"]])
+                    dict(f, app=installes.get(f["depot"].lower(), ""), sur_mesure="paquets" in (epingles.trouver(f["depot"]) or {})) for f in resultat["resultats"]])
             case ("GET", ["page"]) if "depot" in parametres:
                 depot = parametres.get("depot", "")
                 if not re.fullmatch(r"[\w-]+/[\w.-]+", depot):
@@ -505,6 +525,11 @@ class Requete(BaseHTTPRequestHandler):
                 return atelier.installer(app)
             case ("POST", "supprimer"):
                 return atelier.supprimer(app)
+            case ("POST", "fichier-externe"):
+                corps = self._corps()
+                return epingles.ouvrir(app, str(corps.get("chemin", "")), bool(corps.get("montrer")))
+            case ("POST", "ouvrir") if app.infos.get("sur_mesure"):
+                return epingles.ouvrir(app, "", False)
             case ("POST", "ouvrir"):
                 chemin = Path(str(self._corps().get("chemin") or app.projet))
                 return outils.ouvrir_dossier(chemin if chemin.is_dir() else chemin.parent)

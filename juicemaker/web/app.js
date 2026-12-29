@@ -104,6 +104,7 @@ const signatures = new Map();
 function dessinerAccueil(apps) {
   const grille = $("grille");
   $("vide").hidden = apps.length > 0;
+  $("titre-apps").hidden = !apps.length;
   const presents = new Set(apps.map((a) => a.id));
   for (const el of [...grille.children]) {
     if (el.dataset.id && !presents.has(el.dataset.id)) { el.remove(); signatures.delete(el.dataset.id); }
@@ -139,6 +140,7 @@ async function actualiserAccueil() {
   $("maj").textContent = $("maj").disabled ? "Mise à jour…" : `Mettre à jour (${donnees.mise_a_jour.version})`;
   $("maj").onclick = () => mettreAJour(donnees.mise_a_jour.version, donnees.apps.filter((a) => a.actives.length || a.etat === "installation"));
   actualiserFiches(donnees.apps);
+  dessinerEpingles(donnees.apps);
   return donnees.apps;
 }
 
@@ -192,6 +194,50 @@ addEventListener("drop", (e) => {
 const THEMES = ["Créer des images", "Retoucher des photos", "Monter une vidéo", "Télécharger des vidéos", "Changer ma voix",
   "Sous-titres", "Musique", "Discuter avec une IA", "PDF", "Jeux", "Prendre des notes", "Nettoyer mon PC", "3D"];
 $("themes").append(...THEMES.map((t) => h("button", { type: "button", onclick: () => { $("requete").value = t; chercher(); } }, t)));
+
+// ------------------------------------------------------------------ grands projets épinglés
+
+let epingles = null, epinglesReplies = false;
+try { epinglesReplies = localStorage.getItem("epingles") === "replies"; } catch { /* stockage refusé */ }
+
+/** Visibles avant toute recherche. On ne les dessine qu'une fois ; ensuite, seuls les boutons changent. */
+async function dessinerEpingles(apps) {
+  if (!epingles) {
+    epingles = [];
+    epingles = await api("epingles");
+    const tuile = (e) => {
+      const f = { ...e, nom: e.nom };
+      const bouton = h("button", { class: "bouton", onclick: () => actionDepot(f) });
+      Object.assign(e, { f, bouton });
+      return h("article", { class: `epingle jus-${e.couleur}` }, h("img", { src: `/emblemes/${e.cle}.svg`, alt: "", width: 46, height: 46 }),
+        h("div", {}, h("h3", {}, h("button", { onclick: () => (f.app ? ouvrir(f.app) : pageDepot(f)), title: f.phrase }, e.nom)), h("p", {}, e.phrase)), bouton);
+    };
+    const replier = h("button", { class: "lien", onclick: () => {
+      epinglesReplies = !epinglesReplies;
+      try { localStorage.setItem("epingles", epinglesReplies ? "replies" : ""); } catch { /* stockage refusé */ }
+      surEtat();
+    } });
+    const groupe = (titre, phrase, sur) => h("div", { class: "groupe" }, h("div", { class: "entete-groupe" }, h("h2", {}, titre), h("p", {}, phrase), sur && replier), h("div", { class: "epingles" }, epingles.filter((e) => e.sur_mesure === sur).map(tuile)));
+    const groupes = [groupe("Les grands de GitHub, avec leur interface sur mesure", "Tes fichiers sont rangés dans l'app, dossier par dossier.", true), groupe("Grands logiciels", "Avec leur propre fenêtre, installés sans rien régler.", false)];
+    const surEtat = () => {
+      groupes[1].hidden = groupes[0].lastChild.hidden = epinglesReplies;
+      replier.textContent = epinglesReplies ? "Montrer" : "Réduire";
+      replier.setAttribute("aria-expanded", String(!epinglesReplies));
+    };
+    surEtat();
+    $("epingles").replaceChildren(...groupes);
+    $("epingles").hidden = false;
+  }
+  for (const { f, bouton, sur_mesure } of epingles) {
+    if (!bouton) continue;
+    const app = apps.find((a) => a.depot.toLowerCase() === f.depot.toLowerCase()), ancienne = sur_mesure && app && !app.sur_mesure;
+    if (app && !ancienne) envois.delete(f.depot);
+    f.app = ancienne ? "" : app?.id || "";
+    etatBouton(bouton, ancienne && !envois.has(f.depot) ? undefined : f.app ? app : envois.get(f.depot));
+    if (ancienne && !envois.has(f.depot)) bouton.textContent = "Nouvelle interface";
+    bouton.classList.toggle("jus", !!f.app && app.etat === "prete");
+  }
+}
 
 let quete = null; // { texte, tri, page, fiches, numero }
 let numeroQuete = 0;
@@ -292,6 +338,7 @@ function fiche(f) {
   return h("article", { class: `fiche jus-${couleurDepot(f.depot)}` }, vue,
     h("div", { class: "texte" }, h("h3", {}, f.nom),
       h("div", { class: "infos", title: f.maj ? `Dernière modification : ${f.maj.split("-").reverse().join("/")}` : "" }, `${f.auteur} · ${nombre(f.etoiles)} étoiles${f.langage ? " · " + f.langage : ""}${f.maj ? " · " + f.maj.slice(0, 4) : ""}`),
+      f.sur_mesure && h("div", { class: "sur-mesure" }, "Interface sur mesure"),
       f.compte && h("div", { class: "exige" }, "Demande un compte et une clé"),
       h("p", { title: f.description }, (preferences.francais && f.francais) || f.description),
       h("div", { class: "bas" }, bouton, h("button", { class: "lien", onclick: () => pageDepot(f) }, "Voir la page"))));
@@ -319,7 +366,7 @@ const actionDepot = action(async (f) => {
   const connue = envois.get(f.depot)?.id || f.app;
   if (connue) { $("dialogue").close(); return ouvrir(connue); }
   if (envois.has(f.depot)) return;
-  if (f.compte && !f.accepte) {
+  if (f.compte && !f.accepte && !f.sur_mesure) {
     const d = dialogue("", `${f.nom} demande un compte`,
       h("p", {}, `D'après sa page, ce programme a besoin d'un compte et d'une clé personnelle (${f.compte}), parfois payants. Sans eux, il ne marchera pas.`),
       h("div", { class: "actions" }, f.gratuit
@@ -437,6 +484,7 @@ addEventListener("message", action(async (e) => {
   const cadre = cadreDe(e.source);
   if (!cadre || !e.data?.juice) return;
   if (e.data.juice === "voir" && cadre.integree) voirPage(String(e.data.adresse));
+  else if (e.data.juice === "fichier" && cadre.surMesure) await api(urlApp(cadre.surMesure, "fichier-externe"), { chemin: String(e.data.chemin), montrer: !!e.data.montrer });
   else if (e.data.juice === "pret") {
     cadre.traduisible = true;
     if (cadre.francais) e.source.postMessage({ juice: "langue", actif: true }, "*");
@@ -519,7 +567,7 @@ function barre() {
   const menu = h("div", { hidden: true },
     prete && h("button", { onclick: () => reglages() }, "Réglages"),
     detail.readme && h("button", { onclick: modeEmploi }, "Mode d'emploi"),
-    h("button", { onclick: action(() => api(urlApp(detail.id, "ouvrir"), {})) }, "Ouvrir le dossier"),
+    h("button", { onclick: action(() => api(urlApp(detail.id, "ouvrir"), {})) }, detail.sur_mesure ? "Ouvrir mes fichiers" : "Ouvrir le dossier"),
     detail.etat !== "installation" && h("button", { onclick: action(reinstaller) }, "Réinstaller"),
     h("button", { class: "danger", onclick: supprimer }, "Supprimer l'app"));
   const boutonMenu = h("button", { class: "bouton", "aria-expanded": "false", onclick: (e) => {
@@ -535,7 +583,7 @@ function barre() {
     h("span", { class: "pastille", "aria-hidden": "true" }), h("h2", {}, detail.nom), onglets,
     h("span", { class: "espace" }), detail.compte && h("button", { class: "bouton jus", title: `Cette app a besoin d'une clé (${detail.compte})`, onclick: chercherGratuit }, "Trouver sans clé"),
     h("span", { id: "outils-entree", class: "actions", style: { margin: "0", "flex-wrap": "nowrap" } }),
-    prete && !detail.integree && h("button", { class: "bouton", onclick: basculerLangue }, detail.francais ? "Version originale" : "Traduire en français"),
+    prete && !detail.integree && !detail.sur_mesure && h("button", { class: "bouton", onclick: basculerLangue }, detail.francais ? "Version originale" : "Traduire en français"),
     h("div", { class: "menu" }, boutonMenu, menu));
 }
 
@@ -617,7 +665,8 @@ const reinstaller = async () => {
 function supprimer() {
   const { detail } = ouverte;
   const d = dialogue("", `Supprimer ${detail.nom} ?`,
-    h("p", {}, "Le projet, ses dépendances et les fichiers qu'il a créés dans son dossier seront effacés."),
+    h("p", {}, detail.sur_mesure ? `L'app sera effacée, pas tes fichiers. Ils restent dans ${detail.bibliotheque}.`
+      : "Le projet, ses dépendances et les fichiers qu'il a créés dans son dossier seront effacés."),
     h("div", { class: "actions" },
       h("button", { class: "bouton", onclick: () => d.close() }, "Garder"),
       h("button", { class: "bouton danger", onclick: action(async (e) => {
@@ -875,6 +924,7 @@ function montrerCadre(cle, url) {
   }
   cadre.francais = !!ouverte.detail.francais;
   cadre.integree = ouverte.detail.integree;
+  cadre.surMesure = ouverte.detail.sur_mesure ? ouverte.id : "";
   if (cadre.traduisible) cadre.el.contentWindow.postMessage({ juice: "langue", actif: cadre.francais }, "*");
   for (const [c, { el }] of cadres) el.hidden = c !== cle;
   $("cadres").hidden = false;
@@ -932,9 +982,9 @@ function vueProgramme(corps) {
     if (enMarche(r.etat)) {
       const page = r.url && r.integrable;
       outilsEntree(
-        page && h("button", { class: "bouton", onclick: () => window.open(r.url, "_blank") }, "Voir dans le navigateur"),
+        page && !detail.sur_mesure && h("button", { class: "bouton", onclick: () => window.open(r.url, "_blank") }, "Voir dans le navigateur"),
         boutonOptions(),
-        h("button", { class: "bouton", onclick: basculerJournal }, "Journal"),
+        !(page && detail.sur_mesure) && h("button", { class: "bouton", onclick: basculerJournal }, "Journal"),
         h("button", { class: "bouton", onclick: arreter }, "Arrêter"));
     } else outilsEntree();
     if (r.etat === "pret") {

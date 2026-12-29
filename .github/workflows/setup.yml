@@ -53,10 +53,40 @@ jobs:
       - run: python tests/test_recherche.py
       - run: python tests/test_interface.py
       - run: python tests/test_python.py
+      - run: python tests/test_soignees.py
       - run: python tests/test_mise_a_jour.py
       - run: python tests/test_complet.py
         env:
           JUICE_TEST_RELEASE: "1"
+
+  # Les grands projets épinglés : installés, puis utilisés pour de vrai.
+  tester-les-epingles:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        lot:
+          - ytdlp,gallerydl,markitdown,rembg
+          - edgetts,whisper,demucs
+          - upscayl,obs,shotcut,losslesscut,handbrake,audacity
+          - sharex,localsend,joplin,drawio,keepassxc,notepadpp
+    env:
+      PYTHONUTF8: "1"
+      JUICE_EPINGLES: ${{ matrix.lot }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - run: python tests/test_epingles.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-${{ strategy.job-index }}
+          path: captures
+          if-no-files-found: ignore
 
   # Le cas des vrais PC : utilisateur sans droits d'administrateur, liens de dossier refusés par Windows.
   tester-liens-refuses:
@@ -138,7 +168,7 @@ jobs:
 
   # Un nouveau numéro dans juicemaker/__init__.py, tous les tests réussis : les Juice Maker installés le recevront.
   publier:
-    needs: [construire, tester-le-code, tester-liens-refuses, tester-le-setup]
+    needs: [construire, tester-le-code, tester-les-epingles, tester-liens-refuses, tester-le-setup]
     if: github.event_name == 'push' && github.repository == 'kimany91/Juice-Maker'
     runs-on: ubuntu-latest
     timeout-minutes: 10
