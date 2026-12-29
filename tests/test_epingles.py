@@ -6,6 +6,7 @@ JUICE_EPINGLES=ytdlp,rembg n'en essaie que certaines. Les logiciels à fenêtre 
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,27 @@ def demander(adresse, corps=None, brut=False, **entetes):
     with OUVREUR.open(urllib.request.Request(adresse, data=donnees, headers=entetes), timeout=120) as r:
         contenu = r.read()
     return contenu if brut else json.loads(contenu)
+
+
+def fenetres():
+    """Les fenêtres visibles de Windows : {numéro: (titre, classe)}."""
+    if os.name != "nt":
+        return {}
+    import ctypes
+    from ctypes import wintypes
+    u, vues = ctypes.windll.user32, {}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def noter(h, _):
+        titre, classe, zone = ctypes.create_unicode_buffer(300), ctypes.create_unicode_buffer(300), wintypes.RECT()
+        u.GetWindowTextW(h, titre, 300)
+        u.GetClassNameW(h, classe, 300)
+        u.GetWindowRect(h, ctypes.byref(zone))
+        if u.IsWindowVisible(h) and zone.right - zone.left > 60 and zone.bottom - zone.top > 60:
+            vues[h] = (titre.value, classe.value)
+        return True
+    u.EnumWindows(noter, 0)
+    return vues
 
 
 class Epingles(unittest.TestCase):
@@ -177,10 +199,14 @@ class Epingles(unittest.TestCase):
                 self.assertEqual(detail["etat"], "prete", detail["erreur"] + "\n" + "\n".join(self.api(f"apps/{id_}/installation")["lignes"][-12:]))
                 entree = detail["entrees"][0]
                 self.assertEqual(entree["genre"], "bureau", detail["entrees"])
+                avant, limite = fenetres(), time.time() + 60
                 self.api(f"apps/{id_}/lancer", dict(entree=entree["id"], valeurs={}))
-                time.sleep(12)
+                while time.time() < limite and e["cle"] != "scrcpy" and not set(fenetres()) - set(avant):
+                    time.sleep(1)
+                time.sleep(10)
+                neuves = [v for h, v in fenetres().items() if h not in avant]
                 etat = self.api(f"apps/{id_}/journal?entree=" + urllib.parse.quote(entree["id"]))
-                print(e["cle"], entree["titre"], etat["etat"], flush=True)
+                print(e["cle"], entree["titre"], etat["etat"], neuves, flush=True)
                 if os.name == "nt":
                     self.photographier(e["cle"])
                 self.api(f"apps/{id_}/arreter", dict(entree=entree["id"]))
@@ -188,6 +214,8 @@ class Epingles(unittest.TestCase):
                     self.assertIn("téléphone", (etat["panne"] or {}).get("message", ""), etat)
                     continue
                 self.assertNotEqual(etat["etat"], "erreur", etat)
+                self.assertTrue(neuves or os.name != "nt", f"aucune fenêtre : {etat}")
+                self.assertFalse([t for t, classe in neuves if classe == "#32770" and re.search(r"error|erreur|failed|exception", t, re.I)], "le logiciel affiche une erreur")
 
     def test_pages(self):
         for e in EPINGLES:
