@@ -55,7 +55,7 @@ a.bouton { color: inherit; text-decoration: none; display: inline-block; }
 /* ------------------------------------------------------------------ accueil */
 #accueil { display: flex; flex-direction: column; overflow-y: auto; }
 .entete { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 28px 40px 8px; }
-.entete h1 { display: flex; align-items: center; gap: 12px; font-size: 30px; font-weight: 750; letter-spacing: -.02em; }
+.entete h1 { margin-right: auto; display: flex; align-items: center; gap: 12px; font-size: 30px; font-weight: 750; letter-spacing: -.02em; }
 .grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 40px 20px;
   padding: 44px 40px 48px; align-content: start; flex: 1; }
 .pied { display: flex; justify-content: space-between; gap: 24px; padding: 14px 40px 18px; color: var(--discret); font-size: 13px; }

@@ -118,6 +118,26 @@ class TestAnalyse(Base):
         self.assertEqual(serveurs_exiges(self.projet({f"src/{k}": v for k, v in base.items()}, "s2")), "MongoDB")
         self.assertEqual(serveurs_exiges(self.projet({**base, "conf.py": "URL = 'sqlite:///a.db'\n"}, "s3")), "")
         self.assertEqual(serveurs_exiges(self.projet({**base, "requirements.txt": "flask\n# pymongo\n"}, "s4")), "")
+        double = {"compose.yml": "services:\n  a:\n    image: timescale/timescaledb-ha:pg17\n  b:\n    image: redis:8\n", "requirements.txt": "asyncpg\nredis\n"}
+        self.assertEqual(serveurs_exiges(self.projet(double, "s5")), "TimescaleDB et Redis")
+        self.assertEqual(serveurs_exiges(self.projet({**double, "compose.yml": "services:\n  b:\n    image: redis:8\n"}, "s6")), "")
+
+    def test_serveur_manquant_dit_une_fois(self):
+        """« Réessayer » après une tout autre panne ne vaut pas accord : l'avertissement doit quand même être montré."""
+        import types
+        from unittest import mock
+
+        app = types.SimpleNamespace(projet=self.projet({"main.py": "print(1)\n"}, "manque"), infos={"etat": "echec", "erreur": "Python", "composants": [], "entrees": []},
+                                    annulee=False, enregistrer=lambda: None, noter=lambda *_: None, avancer=mock.Mock(side_effect=installation.ErreurJuice("la suite")))
+        app.infos["langage"] = "C"
+        app.infos["depot"] = "a/b"
+        erreurs = []
+        with mock.patch.object(lecture, "serveurs_exiges", return_value="MongoDB"):
+            for _ in range(2):
+                installation.installer(app)
+                erreurs.append(app.infos["erreur"])
+        self.assertIn("MongoDB", erreurs[0])
+        self.assertEqual((erreurs[1], app.infos["manque"]), ("la suite", "MongoDB"))
 
     def test_besoin_de_milvus(self):
         from juicemaker.milvus import besoin, fichier_local

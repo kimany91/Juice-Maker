@@ -56,6 +56,7 @@ input[type=radio] { accent-color: var(--accent); }
 .moteurs { display: grid; gap: 8px; flex: 1; min-width: 0; }
 .moteurs p { margin: 0 0 4px; }
 .moteurs .bouton { justify-self: start; }
+#moteurs { display: flex; flex-wrap: wrap; gap: 8px; }
 .lien { border: 0; background: none; padding: 4px 0; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; justify-self: start; }
 .message { margin: 14px 0 0 !important; color: var(--encre) !important; }
 .message.erreur { color: var(--alerte) !important; }
@@ -124,13 +125,14 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-to
     <section>
       <h2>Mes photos</h2>
       <p>Ajoute une photo de toi. WhereMe signale les comptes qui l'ont en photo de profil. La comparaison se fait sur ton PC.</p>
-      <input type="file" id="fichier" accept="image/*" hidden>
+      <input type="file" id="fichier" accept="image/*,.heic,.heif" hidden>
       <button class="depot" id="depot" type="button">Clique pour choisir une photo, ou glisse-la ici</button>
       <div class="photo" id="photo" hidden>
         <img id="apercu" alt="Ta photo">
         <div class="moteurs">
-          <p>Et pour trouver les sites qui ont repris cette image :</p>
-          <button class="bouton" type="button" id="web">Chercher dans tout le web</button>
+          <p>Pour trouver les réseaux et les sites qui ont repris cette image :</p>
+          <button class="bouton jus" type="button" id="web">Chercher partout</button>
+          <div id="moteurs" hidden></div>
           <button class="lien" type="button" id="changer">Changer de photo</button>
         </div>
       </div>
@@ -145,8 +147,8 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-to
   </section>
 </main>
 <dialog id="accord">
-  <h2>Envoyer ta photo à Google ?</h2>
-  <p>C'est Google Lens qui cherche dans le web : il recevra la photo, sans le lieu ni la date de prise de vue. Les résultats s'affichent ici. Envoie seulement une photo de toi.</p>
+  <h2>Envoyer ta photo aux moteurs ?</h2>
+  <p>Google Lens, Bing et TinEye cherchent dans tout le web. Chacun recevra la photo quand tu l'ouvres, sans le lieu ni la date de prise de vue. Les résultats s'affichent ici. Envoie seulement une photo de toi.</p>
   <div class="actions"><button class="bouton" id="refuser">Annuler</button><button class="bouton jus" id="accepter">C'est ma photo, l'envoyer</button></div>
 </dialog>
 <script>
@@ -286,7 +288,7 @@ async function choisir(fichier) {
   if (!fichier) return;
   dire();
   try {
-    const bitmap = await createImageBitmap(fichier), echelle = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const bitmap = await createImageBitmap(fichier).catch(() => lire(fichier)), echelle = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
     // Redessinée ici : la photo envoyée ne contient plus ni le lieu ni la date de prise de vue.
     image = el("canvas", { width: Math.max(1, Math.round(bitmap.width * echelle)), height: Math.max(1, Math.round(bitmap.height * echelle)) });
     const dessin = image.getContext("2d");
@@ -294,10 +296,18 @@ async function choisir(fichier) {
     dessin.drawImage(bitmap, 0, 0, image.width, image.height);
     $("apercu").src = image.toDataURL("image/jpeg", .85);
     $("photo").hidden = false; $("depot").hidden = true;
+    $("moteurs").hidden = true; $("web").hidden = false;
     const { comparable } = await envoyer("/api/ma-photo", await enFichier("image/jpeg"));
     if (!comparable) dire("Cette image est trop unie pour être comparée. Essaie avec une autre photo.");
+    else if (!$("saisie").value.trim()) dire("Écris aussi ton pseudo : WhereMe comparera cette photo à celle de chaque compte trouvé.");
     dernier = ""; suivre();
   } catch { dire("Je n'arrive pas à lire cette image. Essaie avec une photo JPG ou PNG."); }
+}
+/** Les photos de téléphone (HEIC) : le navigateur ne les lit pas, WhereMe les convertit sur ton PC. */
+async function lire(fichier) {
+  const r = await fetch("/api/lire", { method: "POST", headers: { "X-WhereMe": "1" }, body: fichier });
+  if (!r.ok) throw new Error();
+  return createImageBitmap(await r.blob());
 }
 const enFichier = (type) => new Promise((r) => image.toBlob(r, type, .9));
 $("depot").onclick = $("changer").onclick = () => { $("fichier").value = ""; $("fichier").click(); };
@@ -310,13 +320,15 @@ $("web").onclick = () => $("accord").showModal();
 $("refuser").onclick = () => $("accord").close();
 $("accepter").onclick = async () => {
   $("accord").close();
-  $("web").disabled = true;
-  dire("J'envoie la photo à Google Lens…");
-  const { adresse } = await envoyer("/api/photo", await enFichier("image/jpeg")).catch(() => ({ adresse: "" }));
-  $("web").disabled = false;
-  if (!adresse) return dire("Google n'a pas accepté la photo. Réessaie dans quelques minutes.");
-  dire(dehors(adresse, "Revoir les résultats"), ". « Correspondances exactes » montre les sites qui ont repris la même image.");
-  voir(adresse);
+  dire();
+  try {
+    const { cle, moteurs } = await envoyer("/api/photo", await enFichier("image/jpeg"));
+    const ouvrir = (m) => voir(`${location.origin}/envoi/${m}?cle=${cle}&fois=${Date.now()}`);
+    $("moteurs").replaceChildren(...moteurs.map(([m, nom]) => el("button", { type: "button", className: "bouton", textContent: nom, onclick: () => ouvrir(m) })));
+    $("moteurs").hidden = false; $("web").hidden = true;
+    dire("Essaie les trois : chacun connaît des sites différents. Si l'un demande de prouver que tu n'es pas un robot, coche sa case.");
+    ouvrir(moteurs[0][0]);
+  } catch (erreur) { dire(erreur.message); }
 };
 </script>
 </body>

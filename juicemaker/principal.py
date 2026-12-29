@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import traceback
@@ -12,6 +13,7 @@ import webbrowser
 
 from . import outils, serveur
 from .ia_locale import ia
+from .mise_a_jour import mise_a_jour
 from .traduction import traducteur
 from .outils import INSTALLE, WINDOWS
 
@@ -40,7 +42,10 @@ def main() -> None:
         mettre_au_premier_plan()
         return
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # pour passer par le nettoyage final
+    if "--serveur" not in sys.argv and mise_a_jour.a_l_ouverture():
+        return
     atelier = serveur.Atelier()
+    threading.Thread(target=mise_a_jour.surveiller, daemon=True).start()
     _, adresse = serveur.demarrer(atelier)
     try:
         if "--serveur" in sys.argv:  # pour les tests : pas de fenêtre
@@ -62,6 +67,8 @@ def main() -> None:
         app.annulee = True
         if app.processus:
             outils.tuer(app.processus)
+    if mise_a_jour.demandee and not mise_a_jour.installer() and INSTALLE:
+        subprocess.Popen([sys.executable], env=outils.env_de_base())  # le Setup est bloqué : on rouvre tel quel
     os._exit(0)
 
 

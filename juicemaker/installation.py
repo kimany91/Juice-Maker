@@ -672,7 +672,12 @@ def installer(app: App) -> None:
             raise ErreurJuice(
                 f"Je n'installe pas ce projet : son auteur a caché ce que fait le fichier « {cache} ». Impossible de savoir "
                 "s'il est honnête, et c'est une ruse courante des virus. Choisis plutôt un autre projet.")
-        if (manquants := lecture.serveurs_exiges(app.projet)) and not app.infos.get("insiste"):
+        manquants = lecture.serveurs_exiges(app.projet)
+        if manquants != app.infos.get("manque", ""):  # on prévient une fois ; « Réessayer » passe outre
+            app.infos["manque"] = manquants
+        else:
+            manquants = ""
+        if manquants:
             raise ErreurJuice(
                 f"Ce projet a besoin de {manquants} : à installer et à régler à part, Juice Maker ne le fait pas. Sans ça, il ne "
                 "démarrera sûrement pas. Je me suis arrêté avant de télécharger le reste. « Réessayer » l'installe quand même.")
@@ -760,7 +765,6 @@ def decrire(projet: Path, nom: str, depot: str) -> dict:
 def relire(app: App) -> None:
     """« Réessayer » : relit le projet, car une version plus récente de Juice Maker le comprend peut-être mieux."""
     infos = app.infos
-    infos["insiste"] = True  # prévenu des serveurs manquants, on installe quand même
     if infos.get("integree") or any(c["type"] not in ("python", "node") for c in infos["composants"]):
         return
     nouvelle = decrire(app.projet, infos["nom"], infos.get("depot", ""))

@@ -10,7 +10,9 @@ Lance `JuiceMaker-Setup.exe` (Windows 10 ou 11, 64 bits). Aucun droit administra
 
 Le Setup n'est pas signé : Windows peut afficher « Windows a protégé votre ordinateur ». Clique sur **Informations complémentaires**, puis **Exécuter quand même**.
 
-Le dernier Setup se trouve dans l'onglet [Actions](../../actions/workflows/setup.yml) : ouvre la dernière ligne verte, puis télécharge `JuiceMaker-Setup`.
+**[Télécharger la dernière version](https://github.com/kimany91/Juice-Maker/releases/latest/download/JuiceMaker-Setup.exe)**
+
+Ensuite, Juice Maker se met à jour tout seul : il télécharge la nouvelle version en silence et l'installe à l'ouverture suivante, ou tout de suite avec le bouton **Mettre à jour**. Tes apps restent en place.
 
 ## Ce qu'il fait
 
@@ -21,7 +23,7 @@ Le dernier Setup se trouve dans l'onglet [Actions](../../actions/workflows/setup
 - **Traduire en français** les descriptions, les réglages et les apps web, d'office ou app par app. La traduction se fait sur l'ordinateur ; le traducteur est livré avec l'app, rien à télécharger.
 - **Se passer de clés** : quand un projet réclame un service d'IA payant, Juice Maker lui fournit une IA gratuite qui tourne sur l'ordinateur (2,7 Go, téléchargée la première fois).
 
-- **WhereMe est fournie d'office** : elle cherche les comptes publics ouverts à ton pseudo et les sites qui ont repris ta photo. Elle ne reconnaît pas les visages, volontairement.
+- **WhereMe est fournie d'office** : elle cherche les comptes publics ouverts à ton pseudo et les sites qui ont repris ta photo (Google Lens, Bing, TinEye). Elle ne reconnaît pas les visages, volontairement.
 - **PostgreSQL et Milvus sont fournis** aux projets qui rangent leurs données dedans : téléchargés une fois, réglés tout seuls, avec des données séparées dans le dossier de chaque app.
 
 On peut aussi glisser le zip d'un projet dans la fenêtre.
@@ -50,3 +52,5 @@ python tests/test_complet.py                    # installe et lance de vrais pro
 ```
 
 `pywebview` donne la vraie fenêtre ; sans lui, l'interface s'ouvre dans le navigateur. Le Setup est construit et essayé sur Windows par [`setup.yml`](.github/workflows/setup.yml).
+
+Pour publier une version : changer le numéro dans `juicemaker/__init__.py` et décrire les changements dans `NOUVEAUTES.md`. Une fois les tests réussis, elle est publiée et les Juice Maker installés la reçoivent.

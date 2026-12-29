@@ -12,8 +12,6 @@ import re
 import secrets
 import threading
 import time
-import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -199,33 +197,54 @@ def sites_a_voir(nombre):
     return choisis
 
 
-class SansSuivre(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_):
-        return None
+# Les moteurs qui cherchent une image dans tout le web : adresse d'envoi, et nom du champ qui porte la photo.
+MOTEURS = {
+    "google": ("Google Lens", "https://lens.google.com/v3/upload?hl=fr", "encoded_image"),
+    "bing": ("Bing", "https://www.bing.com/images/search?view=detailv2&iss=sbiupload&FORM=SBIIDP&sbisrc=ImgDropper&idpbck=1&setlang=fr", "imageBin"),
+    "tineye": ("TinEye", "https://tineye.com/search", "image"),
+}
+# La photo part de la page affichée, comme si on la déposait soi-même chez le moteur : envoyée par le programme
+# puis ouverte dans la fenêtre, Google voyait deux visiteurs différents et refusait de montrer les résultats.
+ENVOI = """<!doctype html><html lang="fr"><meta charset="utf-8"><title>MOTEUR</title>
+<style>:root{color-scheme:light dark}body{font:17px/1.5 "Segoe UI",system-ui,sans-serif;display:grid;place-items:center;height:90vh;margin:0;text-align:center}</style>
+<p id="etat">J'envoie la photo à MOTEUR…</p>
+<form id="envoi" method="post" enctype="multipart/form-data" action="ADRESSE" hidden></form>
+<script>
+(async () => {
+  const etat = document.getElementById("etat"), envoi = document.getElementById("envoi");
+  if (sessionStorage.getItem(location.href)) { etat.textContent = "La photo est déjà partie. Reviens à WhereMe pour relancer la recherche."; return; }
+  try {
+    const photo = await (await fetch("/envoi/photo.jpg" + location.search)).blob();
+    if (photo.type !== "image/jpeg") throw 0;
+    const champ = document.createElement("input");
+    champ.name = "CHAMP";
+    envoi.append(champ);
+    if ("CHAMP" === "imageBin") {
+      champ.type = "hidden";
+      champ.value = await new Promise((fini) => { const l = new FileReader(); l.onload = () => fini(l.result.split(",")[1]); l.readAsDataURL(photo); });
+    } else {
+      const fichiers = new DataTransfer();
+      fichiers.items.add(new File([photo], "photo.jpg", { type: "image/jpeg" }));
+      champ.type = "file";
+      champ.files = fichiers.files;
+    }
+    sessionStorage.setItem(location.href, "1");
+    envoi.submit();
+  } catch { etat.textContent = "La photo n'est plus là. Reviens à WhereMe et choisis-la de nouveau."; }
+})();
+</script></html>"""
 
 
-def envoyer_a_google(photo):
-    """Confie la photo à Google Lens et renvoie l'adresse de ses résultats."""
-    limite = "whereme" + secrets.token_hex(12)
-    corps = (f'--{limite}\r\nContent-Disposition: form-data; name="encoded_image"; filename="photo.jpg"\r\n'
-             "Content-Type: image/jpeg\r\n\r\n").encode() + photo + f"\r\n--{limite}--\r\n".encode()
-    requete = urllib.request.Request("https://lens.google.com/v3/upload?hl=fr", data=corps, headers={
-        "Content-Type": f"multipart/form-data; boundary={limite}", "User-Agent": "JuiceMaker-WhereMe/1.0"})
-    try:
-        urllib.request.build_opener(SansSuivre).open(requete, timeout=40).close()
-    except urllib.error.HTTPError as reponse:
-        adresse = reponse.headers.get("Location") or ""
-        if re.match(r"https://(www|lens)\.google\.[a-z.]+/", adresse):
-            return adresse
-    except OSError:
-        pass
-    return ""
+def page_envoi(moteur):
+    nom, adresse, champ = MOTEURS[moteur]
+    return ENVOI.replace("MOTEUR", nom).replace("ADRESSE", adresse.replace("&", "&amp;")).replace("CHAMP", champ).encode()
 
 
 class Requete(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     en_cours = None
-    ma_photo = ()  # empreintes de la photo choisie, jamais la photo elle-même
+    ma_photo = ()  # empreintes de la photo choisie
+    a_envoyer = ("", b"")  # clé, photo : gardée en mémoire seulement après l'accord donné dans la page
 
     def log_message(self, *_):
         pass
@@ -260,6 +279,14 @@ class Requete(BaseHTTPRequestHandler):
         if chemin.startswith("/photo/"):
             image = Requete.en_cours and Requete.en_cours.miniature(chemin[7:])
             return self.repondre(200, image, "image/jpeg") if image else self.repondre(404, {})
+        if chemin.startswith("/envoi/"):
+            cle, photo = Requete.a_envoyer
+            if not cle or parse_qs(urlsplit(self.path).query).get("cle") != [cle]:
+                return self.repondre(404, {"erreur": "Cette photo n'est plus là."})
+            if chemin == "/envoi/photo.jpg":
+                return self.repondre(200, photo, "image/jpeg")
+            if chemin[7:] in MOTEURS:
+                return self.repondre(200, page_envoi(chemin[7:]), "text/html; charset=utf-8")
         if chemin == "/api/variantes":
             saisie = parse_qs(urlsplit(self.path).query).get("pseudos", [""])[0]
             return self.repondre(200, {"variantes": proches(pseudos_lisibles(saisie))})
@@ -280,7 +307,13 @@ class Requete(BaseHTTPRequestHandler):
         if self.path == "/api/photo":
             if not corps.startswith(b"\xff\xd8"):
                 return self.repondre(400, {"erreur": "Ce n'est pas une photo."})
-            return self.repondre(200, {"adresse": envoyer_a_google(corps)})
+            Requete.a_envoyer = (secrets.token_urlsafe(16), corps)
+            return self.repondre(200, {"cle": Requete.a_envoyer[0], "moteurs": [[m, nom] for m, (nom, *_) in MOTEURS.items()]})
+        if self.path == "/api/lire":  # une photo que le navigateur ne sait pas ouvrir (HEIC des téléphones)
+            try:
+                return self.repondre(200, photos.en_jpeg(corps), "image/jpeg")
+            except Exception:  # noqa: BLE001 - ce n'est pas une image
+                return self.repondre(400, {"erreur": "Je n'arrive pas à lire cette image. Essaie avec une photo JPG ou PNG."})
         if self.path == "/api/ma-photo":
             try:
                 Requete.ma_photo = photos.decoupes(corps) if corps else ()

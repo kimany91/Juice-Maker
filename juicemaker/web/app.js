@@ -135,8 +135,25 @@ async function actualiserAccueil() {
   native = donnees.native;
   preferences = donnees.preferences;
   dessinerAccueil(donnees.apps);
+  if (!$("maj").disabled) $("maj").hidden = !donnees.mise_a_jour.version;
+  $("maj").textContent = $("maj").disabled ? "Mise à jour…" : `Mettre à jour (${donnees.mise_a_jour.version})`;
+  $("maj").onclick = () => mettreAJour(donnees.mise_a_jour.version, donnees.apps.filter((a) => a.actives.length || a.etat === "installation"));
   actualiserFiches(donnees.apps);
   return donnees.apps;
+}
+
+/** Le Setup est déjà téléchargé. Sans ce bouton, il s'installe à la prochaine ouverture. */
+function mettreAJour(version, occupees) {
+  const d = dialogue("", `Passer à la version ${version}`,
+    h("p", {}, "Juice Maker se ferme, s'installe, puis se rouvre tout seul. Tes apps et tes réglages restent."),
+    occupees.length > 0 && h("p", {}, `Ça va arrêter : ${occupees.map((a) => a.nom).join(", ")}.`),
+    h("div", { class: "actions" },
+      h("button", { class: "bouton", onclick: () => d.close() }, "Plus tard"),
+      h("button", { class: "bouton jus", onclick: action(async () => {
+        await api("mettre-a-jour", {});
+        $("maj").disabled = true;
+        d.close();
+      }) }, "Mettre à jour")));
 }
 
 // ------------------------------------------------------------------ ajout d'un projet
@@ -863,6 +880,17 @@ function montrerCadre(cle, url) {
   $("cadres").hidden = false;
 }
 
+/** La page s'ouvre, mais ce qu'il y a derrière ne peut pas marcher : mieux vaut le dire que laisser essayer. */
+function prevenirManque(detail) {
+  if (!detail.manque || detail.manqueDit) return;
+  detail.manqueDit = true;
+  const d = dialogue("", "Cette app ne marchera pas complètement",
+    h("p", {}, `Tu vois sa page, mais il lui faut aussi ${detail.manque}, que Juice Maker ne fournit pas. La plupart de ses boutons afficheront une erreur.`),
+    h("div", { class: "actions" },
+      h("button", { class: "bouton", onclick: () => d.close() }, "Regarder quand même"),
+      h("button", { class: "bouton jus", onclick: () => { d.close(); chercherGratuit(); } }, "Chercher une autre app")));
+}
+
 function vueProgramme(corps) {
   const { id, entree, detail } = ouverte;
   const session = ouverte;
@@ -915,7 +943,7 @@ function vueProgramme(corps) {
       if (entree.genre === "bureau") {
         titre.textContent = "L'app est ouverte dans sa propre fenêtre";
         aide.textContent = "Si tu ne la vois pas, regarde dans la barre des tâches.";
-      } else if (r.integrable) { corps.querySelectorAll(".note").forEach((n) => n.remove()); montrerCadre(cle, r.url); }
+      } else if (r.integrable) { corps.querySelectorAll(".note").forEach((n) => n.remove()); montrerCadre(cle, r.url); prevenirManque(detail); }
       else {
         titre.textContent = "L'app est ouverte dans ton navigateur";
         aide.textContent = "Ce projet refuse d'être affiché à l'intérieur d'une autre fenêtre.";

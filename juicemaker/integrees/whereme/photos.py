@@ -13,6 +13,13 @@ from urllib.parse import urlsplit
 
 from PIL import Image, ImageOps, ImageStat
 
+try:  # les photos des téléphones
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+except ImportError:
+    pass
+
 COTE = 16
 PROCHE = 80  # premier tri, sur 256 : deux photos différentes sont autour de 100
 PAREILLE = 0.94  # ressemblance finale, sur 1
@@ -44,6 +51,13 @@ def ouvrir(octets):
         image = image.convert("RGBA")
         image = Image.alpha_composite(Image.new("RGBA", image.size, "white"), image)
     return image.convert("RGB")
+
+
+def en_jpeg(octets):
+    sortie, image = io.BytesIO(), ouvrir(octets)
+    image.thumbnail((1600, 1600))
+    image.save(sortie, "JPEG", quality=90)
+    return sortie.getvalue()
 
 
 def lisible(image):

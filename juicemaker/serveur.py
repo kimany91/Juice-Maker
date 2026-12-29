@@ -23,6 +23,7 @@ from .analyse import lire_texte
 from .execution import Execution
 from .ia_locale import ia
 from .interface import habiller
+from .mise_a_jour import mise_a_jour
 from .installation import App
 from .recherche import lire_readme, recherche
 from .traduction import traducteur
@@ -115,6 +116,9 @@ class Atelier:
         if "compte" not in i and i["etat"] == "prete":  # app installée avec une version plus ancienne
             installation.chercher_cle(i, app.projet, lecture.page_github(app.projet))
             app.enregistrer()
+        if "manque" not in i and i["etat"] == "prete":
+            i["manque"] = lecture.serveurs_exiges(app.projet)
+            app.enregistrer()
         entrees = [habiller(e, i) for e in i["entrees"]]
         titres = [e["titre"] for e in entrees]
         for rang, e in enumerate(entrees):  # deux façons d'ouvrir le même programme
@@ -126,7 +130,7 @@ class Atelier:
             entrees=[{k: e.get(k) for k in ("id", "titre", "genre", "cadre", "formulaire", "compagnon", "exemples", "verbe")}
                      for rang, e in enumerate(entrees) if e["titre"] not in titres[:rang]],
             valeurs=i.get("valeurs", {}), env=[dict(c, valeur=reglages.get(c["cle"], c["defaut"])) for c in i["env"] if c["cle"] not in fournis],
-            compte=i.get("compte", ""), gratuit=i.get("gratuit", ""), ia=app.utilise_ia, francais=bool(i.get("francais")), depot=i.get("depot", ""), apercu=i.get("apercu", ""), dossier=str(app.dossier))
+            compte=i.get("compte", ""), manque=i.get("manque", ""), gratuit=i.get("gratuit", ""), ia=app.utilise_ia, francais=bool(i.get("francais")), depot=i.get("depot", ""), apercu=i.get("apercu", ""), dossier=str(app.dossier))
 
     # ---------------------------------------------------------------- actions
 
@@ -381,7 +385,7 @@ class Requete(BaseHTTPRequestHandler):
         atelier = self.atelier
         match (methode, parties):
             case ("GET", ["apps"]):
-                return dict(version=__version__, native=atelier.choisir is not None, preferences=atelier.preferences, apps=sorted(
+                return dict(version=__version__, native=atelier.choisir is not None, preferences=atelier.preferences, mise_a_jour=mise_a_jour.etat(), apps=sorted(
                     (atelier.resume(a) for a in list(atelier.apps.values())), key=lambda a: a["creee"]))
             case ("POST", ["importer"]):
                 archive = outils.CACHE / f"import-{secrets.token_hex(6)}.zip"
@@ -397,7 +401,7 @@ class Requete(BaseHTTPRequestHandler):
                 installes = {a.infos.get("depot", "").lower(): a.id for a in list(atelier.apps.values())}
                 return dict(resultat, resultats=[
                     dict(f, app=installes.get(f["depot"].lower(), "")) for f in resultat["resultats"]])
-            case ("GET", ["page"]):
+            case ("GET", ["page"]) if "depot" in parametres:
                 depot = parametres.get("depot", "")
                 if not re.fullmatch(r"[\w-]+/[\w.-]+", depot):
                     raise ErreurJuice("Adresse de dépôt invalide.")
@@ -430,6 +434,12 @@ class Requete(BaseHTTPRequestHandler):
                 atelier.choisis.update(str(Path(c).resolve()) for c in choix)
                 return dict(chemins=choix)
             case ("POST", ["quitter"]):
+                threading.Timer(0.3, atelier.quitter).start()
+                return None
+            case ("POST", ["mettre-a-jour"]):
+                if not mise_a_jour.fiche():
+                    raise ErreurJuice("Juice Maker est déjà à jour.")
+                mise_a_jour.demandee = True
                 threading.Timer(0.3, atelier.quitter).start()
                 return None
             case ("GET", ["apps", id_]):

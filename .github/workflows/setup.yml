@@ -29,7 +29,8 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress }
-          & $iscc installeur\JuiceMaker.iss
+          $version = python -c "import juicemaker; print(juicemaker.__version__)"
+          & $iscc "/DVersion=$version" installeur\JuiceMaker.iss
           if ($LASTEXITCODE) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
@@ -52,6 +53,7 @@ jobs:
       - run: python tests/test_recherche.py
       - run: python tests/test_interface.py
       - run: python tests/test_python.py
+      - run: python tests/test_mise_a_jour.py
       - run: python tests/test_complet.py
         env:
           JUICE_TEST_RELEASE: "1"
@@ -108,6 +110,9 @@ jobs:
       - run: python tests/test_ouverture.py
       - run: pip install playwright pillow
       - run: python tests/test_fenetre.py
+      - run: python tests/test_mise_a_jour.py
+        env:
+          JUICE_SETUP: JuiceMaker-Setup.exe
       # Un PC déjà bricolé : vieux uv, réglages uv et pip qui gênent. Juice Maker ne doit pas en dépendre.
       - name: PC encombré
         shell: pwsh
@@ -130,3 +135,27 @@ jobs:
           Start-Process "$dossier\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           Start-Sleep 5
           if (Test-Path "$dossier\JuiceMaker.exe") { throw "Juice Maker est toujours là" }
+
+  # Un nouveau numéro dans juicemaker/__init__.py, tous les tests réussis : les Juice Maker installés le recevront.
+  publier:
+    needs: [construire, tester-le-code, tester-liens-refuses, tester-le-setup]
+    if: github.event_name == 'push' && github.repository == 'kimany91/Juice-Maker'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: JuiceMaker-Setup
+      - run: |
+          version=$(python3 -c "import juicemaker; print(juicemaker.__version__)")
+          if gh release view "v$version" > /dev/null 2>&1; then echo "La version $version est déjà publiée."; exit 0; fi
+          awk -v v="## $version" '$0 == v {dedans = 1; next} /^## / {dedans = 0} dedans' NOUVEAUTES.md > notes.md
+          grep -q . notes.md || { echo "Il manque les nouveautés de la version $version."; exit 1; }
+          empreinte=$(sha256sum JuiceMaker-Setup.exe | cut -d ' ' -f 1)
+          printf '{"version": "%s", "sha256": "%s"}\n' "$version" "$empreinte" > version.json
+          gh release create "v$version" JuiceMaker-Setup.exe version.json --target "$GITHUB_SHA" --title "Juice Maker $version" --notes-file notes.md --latest

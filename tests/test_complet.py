@@ -202,6 +202,10 @@ class TestComplet(unittest.TestCase):
         self.assertEqual(demander("/api/pseudos", b'{"pseudos":"nasa"}'), 400)  # un autre site n'a pas le droit
         self.assertEqual(demander("/api/pseudos", b"{}", Host="mechant.example"), 403)
         self.assertEqual(demander("/api/photo", b"pas une photo", **{"X-WhereMe": "1"}), 400)
+        self.assertEqual(demander("/api/lire", b"pas une photo", **{"X-WhereMe": "1"}), 400)
+        cle = demander("/api/photo", b"\xff\xd8 la photo", **{"X-WhereMe": "1"})["cle"]
+        self.assertEqual(OUVREUR.open(f"{adresse}/envoi/photo.jpg?cle={cle}").read(), b"\xff\xd8 la photo")
+        self.assertEqual([demander(f"/envoi/{quoi}", None) for quoi in ("photo.jpg", "google?cle=x", "bing?cle=")], [404] * 3)
         self.assertEqual(demander("/api/pseudos", b'{"pseudos":"@nasa, a/../b","nombre":5,"variantes":["nasa_"]}', **{"X-WhereMe": "1"}), {"pseudos": ["nasa"]})
         limite = time.time() + 80
         while (bilan := demander("/api/bilan", None))["etat"] == "en cours" and time.time() < limite:

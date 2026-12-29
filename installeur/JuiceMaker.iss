@@ -1,6 +1,8 @@
-﻿; Construit sortie\JuiceMaker-Setup.exe :  iscc installeur\JuiceMaker.iss
+﻿; Construit sortie\JuiceMaker-Setup.exe :  iscc /DVersion=0.0.1 installeur\JuiceMaker.iss
 ; Installation pour l'utilisateur seul : aucun droit administrateur n'est demandé.
-#define Version "1.0.0"
+#ifndef Version
+  #error Donner la version : iscc /DVersion=0.0.1
+#endif
 
 [Setup]
 AppId={{6B0E0C5B-7B0B-4B52-9C2B-3D5A1F7E8C01}
@@ -55,6 +57,24 @@ begin
   for I := 1 to ParamCount do
     if CompareText(ParamStr(I), '/OUVRIR') = 0 then
       Result := True;
+end;
+
+function OpenProcess(Acces: DWORD; Heritage: BOOL; Numero: DWORD): THandle; external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Objet: THandle; Delai: DWORD): DWORD; external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Objet: THandle): BOOL; external 'CloseHandle@kernel32.dll stdcall';
+
+{ /APRES=numéro : une mise à jour lancée par Juice Maker attend qu'il ait fini de se fermer. }
+function PrepareToInstall(var RedemarragePC: Boolean): String;
+var
+  Processus: THandle;
+begin
+  Result := '';
+  Processus := OpenProcess($00100000, False, StrToIntDef(ExpandConstant('{param:APRES|0}'), 0));
+  if Processus <> 0 then
+  begin
+    WaitForSingleObject(Processus, 30000);
+    CloseHandle(Processus);
+  end;
 end;
 
 function WebViewPresent: Boolean;

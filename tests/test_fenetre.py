@@ -115,6 +115,22 @@ class TestFenetre(unittest.TestCase):
         cadre.locator("#chercher").click()
         cadre.locator(".cartes a").first.wait_for(timeout=60000)
         self.capture("7-whereme")
+        # Une photo choisie part vraiment chez Google, depuis la fenêtre.
+        from PIL import Image
+
+        photo = self.dossier / "moi.jpg"
+        Image.effect_mandelbrot((500, 400), (-2, -1.2, 1, 1.2), 90).convert("RGB").save(photo)
+        cadre.locator("#fichier").set_input_files(str(photo))
+        cadre.locator("#web").click(timeout=20000)
+        cadre.locator("#accepter").click()
+        limite, vues = time.time() + 40, []
+        while time.time() < limite and not any(".google." in v.split("?")[0] for v in vues):
+            time.sleep(1)
+            vues = [v["url"] for v in json.loads(ouvreur.open("http://127.0.0.1:9333/json").read())]
+        self.capture("11-photo")
+        self.assertTrue(any(".google." in v.split("?")[0] for v in vues), vues)
+        page.wait_for_selector(".barre-page:has-text('google')", timeout=20000)
+        page.click(".barre-page .retour")
         # Une page d'internet s'affiche dans la fenêtre, et on en revient.
         cadre.locator("h1").evaluate("() => parent.postMessage({ juice: 'voir', adresse: 'https://example.com/' }, '*')")
         page.wait_for_selector(".barre-page:has-text('example.com')", timeout=20000)

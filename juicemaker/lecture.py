@@ -454,6 +454,8 @@ def serveurs_exiges(projet: Path) -> str:
     trouves = [nom for nom, image, paquet in SERVEURS if re.search(image, images) and re.search(paquet, paquets)]
     if not trouves:
         return ""
+    if re.search("redis|valkey", images) and "redis" in paquets:  # seul, il est souvent facultatif
+        trouves.append("Redis")
     # Avec SQLite, le projet sait aussi se débrouiller sans serveur.
     sources = [f for f in projet.rglob("*") if (f.suffix in (".py", ".js", ".ts", ".md", ".prisma", ".toml") or f.name.startswith(".env"))
                and "node_modules" not in f.parts and f.is_file()][:1500]
