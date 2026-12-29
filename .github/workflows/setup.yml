@@ -173,7 +173,8 @@ jobs:
   # Un nouveau numéro dans juicemaker/__init__.py, tous les tests réussis : les Juice Maker installés le recevront.
   publier:
     needs: [construire, tester-le-code, tester-les-epingles, tester-liens-refuses, tester-le-setup]
-    if: github.event_name == 'push' && github.repository == 'kimany91/Juice-Maker'
+    # Ne rien pousser pendant ce temps : GitHub refuse de publier si ce fichier a changé entre-temps.
+    if: github.event_name != 'pull_request' && github.repository == 'kimany91/Juice-Maker'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
