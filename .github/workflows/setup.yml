@@ -70,7 +70,7 @@ jobs:
           - ytdlp,gallerydl,markitdown,rembg
           - edgetts,whisper,demucs
           - upscayl,obs,shotcut,losslesscut,handbrake,audacity
-          - sharex,localsend,joplin,drawio,keepassxc,notepadpp
+          - sharex,localsend,joplin,drawio,keepassxc,notepadpp,openhuman
     env:
       PYTHONUTF8: "1"
       JUICE_EPINGLES: ${{ matrix.lot }}

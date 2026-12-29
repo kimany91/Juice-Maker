@@ -432,6 +432,8 @@ class TestInstallation(Base):
         self.assertEqual(version_prete.choisir(fichiers, "linux", "x64")[0]["name"], noms[5])
         self.assertEqual(version_prete.choisir(fichiers, "windows", "x64")[-1]["name"], "x-setup.exe")
         self.assertEqual(version_prete.choisir([{"name": "x-darwin.zip"}], "windows", "x64"), [])
+        for noms in (["HandBrake-1.9-x86_64-Win_GUI.zip", "HandBrakeCLI-1.9-win-x86_64.zip"], ["ShareX-22-portable-x64.zip", "ShareX-22-setup-x64.exe"]):
+            self.assertEqual(version_prete.choisir([{"name": n} for n in reversed(noms)], "windows", "x64")[0]["name"], noms[0])
 
 
 class TestSonde(Base):

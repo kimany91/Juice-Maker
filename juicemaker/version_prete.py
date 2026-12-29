@@ -10,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from . import outils
@@ -28,7 +29,7 @@ SEPT_ZIP_FICHIERS = {
 
 def choisir(fichiers: list[dict], systeme: str, arch: str) -> list[dict]:
     """Les fichiers de la release qui conviennent à cet ordinateur, le meilleur d'abord."""
-    motifs = {"windows": r"windows|win64|win32|win[-_.]|[-_.]win|msvc|\.exe$|\.msi$", "linux": r"linux", "darwin": r"darwin|macos|osx|apple"}
+    motifs = {"windows": r"windows|win64|win32|win[-_.]|[-_.]win|msvc|portable|\.exe$|\.msi$", "linux": r"linux", "darwin": r"darwin|macos|osx|apple"}
     notes = []
     for f in fichiers:
         nom = f["name"].lower()
@@ -48,12 +49,20 @@ def choisir(fichiers: list[dict], systeme: str, arch: str) -> list[dict]:
         if a_ouvrir and systeme != "windows":
             continue
         note = 10 * bool(re.search(r"x64|x86_64|amd64|win64|arm64|aarch64", nom)) - 15 * est_32
-        note += 4 * nom.endswith(".zip") + 2 * ("msvc" in nom) + 2 * ("portable" in nom) - 3 * ("cuda" in nom) - 12 * a_ouvrir
+        note += 4 * nom.endswith(".zip") + 2 * ("msvc" in nom) + 2 * ("portable" in nom) - 3 * ("cuda" in nom) - 12 * a_ouvrir - 8 * bool(re.search(r"cli[-_.\d]", nom))
         notes.append((note, -len(nom), f))
     return [f for *_, f in sorted(notes, key=lambda n: n[:2], reverse=True)]
 
 
+_verrou = threading.Lock()
+
+
 def sept_zip() -> Path:
+    with _verrou:  # deux installations à la fois
+        return _sept_zip()
+
+
+def _sept_zip() -> Path:
     dossier = outils.OUTILS / "7zip"
     if not (dossier / "7z.exe").exists():
         dossier.mkdir(parents=True, exist_ok=True)
@@ -65,11 +74,11 @@ def sept_zip() -> Path:
     return dossier / "7z.exe"
 
 
-def _executer(commande: list) -> None:
-    resultat = subprocess.run([str(c) for c in commande], capture_output=True, stdin=subprocess.DEVNULL,
+def _executer(commande: list | str) -> None:
+    resultat = subprocess.run(commande if isinstance(commande, str) else [str(c) for c in commande], capture_output=True, stdin=subprocess.DEVNULL,
                               creationflags=outils.SANS_CONSOLE, timeout=600)
     if resultat.returncode:
-        raise ErreurJuice(f"Impossible d'ouvrir {Path(str(commande[-1])).name}.")
+        raise ErreurJuice(f"Impossible d'ouvrir {Path(re.findall(r'"([^"]+)"', commande)[0] if isinstance(commande, str) else str(commande[-1])).name}.")
 
 
 def ouvrir_setup(setup: Path, cible: Path, outil: Path) -> None:
@@ -91,7 +100,8 @@ def deballer(fichier: Path, cible: Path, decompresser) -> None:
     elif nom.endswith(".7z"):
         _executer([sept_zip(), "x", "-y", f"-o{cible}", fichier])
     elif nom.endswith(".msi"):
-        _executer(["msiexec", "/a", fichier, "/qn", f"TARGETDIR={cible}"])
+        # msiexec veut les guillemets après le signe égal ; autrement il affiche son aide et attend.
+        _executer(f'msiexec /a "{fichier}" /qn TARGETDIR="{cible}"')
         for f in cible.glob("*.msi"):
             f.unlink()
     elif nom.endswith(".exe"):

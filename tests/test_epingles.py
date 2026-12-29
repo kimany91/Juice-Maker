@@ -116,6 +116,8 @@ class Epingles(unittest.TestCase):
         return page, resultat
 
     def test_ytdlp(self):
+        if "ytdlp" not in VOULUES:
+            self.skipTest("pas demandée")
         lien = f"http://127.0.0.1:{self.site.server_address[1]}/film.mp4"
         page, video = self.travailler("ytdlp", dict(format="video", qualite="1080"), source=lien)
         chemin = urllib.parse.quote(f"Mon dossier/{video.name}")
