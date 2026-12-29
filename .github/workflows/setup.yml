@@ -71,6 +71,10 @@ jobs:
           - edgetts,whisper,demucs
           - upscayl,obs,shotcut,losslesscut,handbrake,audacity
           - sharex,localsend,joplin,drawio,keepassxc,notepadpp,openhuman
+          - vscode,scrcpy,rustdesk,voicestudio,godot
+          - stirlingpdf,worldmonitor,photocraft,affine,appflowy
+          - godseye,fluid,arnis,enginesim,powdertoy
+          - rapidraw,jan,freecad,gdevelop,bongocat
     env:
       PYTHONUTF8: "1"
       JUICE_EPINGLES: ${{ matrix.lot }}

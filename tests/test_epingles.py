@@ -21,7 +21,7 @@ sys.path.insert(0, str(RACINE))
 from juicemaker.epingles import EPINGLES  # noqa: E402
 
 OUVREUR = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-VOULUES = [c for c in os.environ.get("JUICE_EPINGLES", "").split(",") if c] or [e["cle"] for e in EPINGLES if os.name == "nt" or "paquets" in e]
+VOULUES = [c for c in os.environ.get("JUICE_EPINGLES", "").split(",") if c] or [e["cle"] for e in EPINGLES if os.name == "nt" or "paquets" in e or e.get("page")]
 
 
 def demander(adresse, corps=None, brut=False, **entetes):
@@ -169,7 +169,7 @@ class Epingles(unittest.TestCase):
     def test_logiciels(self):
         """Chaque logiciel s'installe et son programme démarre."""
         for e in EPINGLES:
-            if "paquets" in e or e["cle"] not in VOULUES:
+            if "paquets" in e or e.get("page") or e["cle"] not in VOULUES:
                 continue
             with self.subTest(e["cle"]):
                 id_ = self.ids[e["cle"]]
@@ -184,7 +184,17 @@ class Epingles(unittest.TestCase):
                 if os.name == "nt":
                     self.photographier(e["cle"])
                 self.api(f"apps/{id_}/arreter", dict(entree=entree["id"]))
+                if e["cle"] == "scrcpy":  # pas de téléphone ici : il doit le dire
+                    self.assertIn("téléphone", (etat["panne"] or {}).get("message", ""), etat)
+                    continue
                 self.assertNotEqual(etat["etat"], "erreur", etat)
+
+    def test_pages(self):
+        for e in EPINGLES:
+            if e.get("page") and e["cle"] in VOULUES:
+                with self.subTest(e["cle"]):
+                    page = demander(self.ouvrir(e["cle"]) + "/", brut=True, Accept="text/html")
+                    self.assertIn(b"<script", page)
 
     def photographier(self, nom):
         try:

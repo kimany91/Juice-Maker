@@ -31,6 +31,30 @@ EPINGLES = [
     dict(cle="edgetts", nom="Edge TTS", depot="rany2/edge-tts", couleur=7, phrase="Lit ton texte avec une voix naturelle", paquets=["edge-tts"]),
     dict(cle="markitdown", nom="MarkItDown", depot="microsoft/markitdown", couleur=2, phrase="Sort le texte d'un PDF, d'un Word, d'un Excel…",
          paquets=["markitdown[pdf,docx,pptx,xlsx,xls,outlook]"]),
+    # « etoiles » : les apps les plus étoilées de GitHub, en milliers (décembre 2026).
+    dict(cle="vscode", nom="VS Code", depot="microsoft/vscode", couleur=3, etoiles=194, phrase="Écris du code et lis n'importe quel fichier",
+         version="https://update.code.visualstudio.com/api/update/win32-{arch}-archive/stable/latest"),
+    dict(cle="scrcpy", nom="scrcpy", depot="Genymobile/scrcpy", couleur=5, etoiles=159, phrase="Affiche et contrôle ton téléphone Android sur ton PC", programme="scrcpy"),
+    dict(cle="rustdesk", nom="RustDesk", depot="rustdesk/rustdesk", couleur=0, etoiles=138, phrase="Prends la main sur un autre PC à distance"),
+    dict(cle="voicestudio", nom="VoiceStudio", depot="debpalash/VoiceStudio", couleur=1, etoiles=137, phrase="Crée des voix et double des vidéos, sur ton PC"),
+    dict(cle="godot", nom="Godot", depot="godotengine/godot", couleur=7, etoiles=123, phrase="Crée tes propres jeux vidéo en 2D ou en 3D"),
+    dict(cle="stirlingpdf", nom="Stirling PDF", depot="Stirling-Tools/Stirling-PDF", couleur=2, etoiles=100, phrase="Modifie, fusionne et signe tes PDF"),
+    dict(cle="worldmonitor", nom="World Monitor", depot="koala73/worldmonitor", couleur=4, etoiles=96, phrase="L'actualité du monde en direct sur une carte"),
+    dict(cle="photocraft", nom="PhotoCraft", depot="storytold/photocraft", couleur=6, etoiles=86, phrase="Retouche tes photos comme dans Photoshop"),
+    dict(cle="affine", nom="AFFiNE", depot="toeverything/AFFiNE", couleur=3, etoiles=83, phrase="Notes, tableaux blancs et projets au même endroit"),
+    dict(cle="appflowy", nom="AppFlowy", depot="AppFlowy-IO/AppFlowy", couleur=5, etoiles=81, phrase="Organise tes tâches et tes pages, comme Notion"),
+    # « page » : pas de logiciel publié, le projet s'installe et s'affiche dans Juice Maker.
+    dict(cle="godseye", nom="God's Eye View", depot="bilawalsidhu/gods-eye-view", couleur=2, epatant=True, page=True, phrase="Le globe en 3D avec les vrais avions et satellites en direct",
+         env=dict(PUPPETEER_SKIP_DOWNLOAD="1")),
+    dict(cle="fluid", nom="Fluid Simulation", depot="PavelDoGreat/WebGL-Fluid-Simulation", couleur=6, epatant=True, page=True, phrase="Des fumées de couleur à remuer avec la souris"),
+    dict(cle="arnis", nom="Arnis", depot="louis-e/arnis", couleur=4, epatant=True, phrase="Recrée ta ville dans Minecraft"),
+    dict(cle="enginesim", nom="Engine Simulator", depot="ange-yaghi/engine-sim", couleur=0, epatant=True, phrase="Démarre un moteur et écoute-le monter en régime"),
+    dict(cle="powdertoy", nom="The Powder Toy", depot="The-Powder-Toy/The-Powder-Toy", couleur=1, epatant=True, phrase="Mélange sable, feu et explosifs, et regarde"),
+    dict(cle="rapidraw", nom="RapidRAW", depot="CyberTimon/RapidRAW", couleur=7, epatant=True, phrase="Développe tes photos comme un pro"),
+    dict(cle="jan", nom="Jan", depot="janhq/jan", couleur=3, epatant=True, phrase="Discute avec une IA sur ton PC, sans internet ni clé"),
+    dict(cle="freecad", nom="FreeCAD", depot="FreeCAD/FreeCAD", couleur=0, epatant=True, phrase="Dessine des objets en 3D à imprimer ou à fabriquer"),
+    dict(cle="gdevelop", nom="GDevelop", depot="4ian/GDevelop", couleur=5, epatant=True, phrase="Crée un jeu sans écrire de code"),
+    dict(cle="bongocat", nom="BongoCat", depot="ayangweb/BongoCat", couleur=6, epatant=True, phrase="Un chat sur ton écran qui tape en même temps que toi"),
     dict(cle="upscayl", nom="Upscayl", depot="upscayl/upscayl", couleur=3, phrase="Agrandit tes photos sans les rendre floues"),
     dict(cle="obs", nom="OBS Studio", depot="obsproject/obs-studio", couleur=6, phrase="Filme ton écran et diffuse en direct"),
     dict(cle="shotcut", nom="Shotcut", depot="mltframework/shotcut", couleur=5, phrase="Monte tes vidéos"),
@@ -60,7 +84,8 @@ def recette(app: App) -> dict | None:
 
 
 def liste() -> list[dict]:
-    return [dict(cle=e["cle"], nom=e["nom"], depot=e["depot"], phrase=e["phrase"], couleur=e["couleur"], sur_mesure="paquets" in e) for e in EPINGLES]
+    return [dict(cle=e["cle"], nom=e["nom"], depot=e["depot"], phrase=e["phrase"], couleur=e["couleur"], sur_mesure="paquets" in e, etoiles=e.get("etoiles", 0),
+                 groupe="mesure" if "paquets" in e else "etoiles" if e.get("etoiles") else "epatant" if e.get("epatant") else "autres") for e in EPINGLES]
 
 
 def racine_fichiers() -> Path:
@@ -111,11 +136,18 @@ def creer(r: dict, dossier: Path | None = None, couleur: int | None = None) -> A
             entrees=[dict(id="atelier", titre=r["nom"], fichier="atelier.py", genre="web", cadre="Sur mesure", score=100, composant=0, formulaire=None,
                           commande=["{python}", "atelier.py", f"outil_{r['cle']}"])])
     else:  # « de_bureau » : l'installation ira chercher la version publiée par l'auteur
-        infos.update(composants=[], entrees=[], de_bureau=True)
+        infos.update(composants=[], entrees=[], de_bureau=True, **{k: r[k] for k in ("version", "programme") if k in r})
     app = App(dossier, dict(infos, nom=r["nom"], description=r["phrase"] + ".", depot=r["depot"], epingle=True, icone="icone.svg", avertissements=[], compte="", manque="", env=[],
                             francais=False, date="", etat="installation", erreur="", reglages={}, valeurs={}, couleur=r["couleur"] if couleur is None else couleur, creee=time.time()))
     app.enregistrer()
     return app
+
+
+def habiller(r: dict, app: App) -> None:
+    """Un projet « page » vient d'être déballé : son nom, son emblème et ses réglages."""
+    shutil.copyfile(WEB / f"emblemes/{r['cle']}.svg", app.projet / "juice-icone.svg")
+    app.infos.update(nom=r["nom"], description=r["phrase"] + ".", epingle=True, icone="juice-icone.svg", couleur=r["couleur"], auto={**app.infos.get("auto", {}), **r.get("env", {})})
+    app.enregistrer()
 
 
 def convertir(ancienne: App, r: dict) -> App:

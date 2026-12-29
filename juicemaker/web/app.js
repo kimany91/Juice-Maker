@@ -210,17 +210,20 @@ async function dessinerEpingles(apps) {
       const bouton = h("button", { class: "bouton", onclick: () => actionDepot(f) });
       Object.assign(e, { f, bouton });
       return h("article", { class: `epingle jus-${e.couleur}` }, h("img", { src: `/emblemes/${e.cle}.svg`, alt: "", width: 46, height: 46 }),
-        h("div", {}, h("h3", {}, h("button", { onclick: () => (f.app ? ouvrir(f.app) : pageDepot(f)), title: f.phrase }, e.nom)), h("p", {}, e.phrase)), bouton);
+        h("div", {}, h("h3", {}, h("button", { onclick: () => (f.app ? ouvrir(f.app) : pageDepot(f)), title: f.phrase }, e.nom), e.etoiles > 0 && h("small", { title: `Environ ${e.etoiles} 000 étoiles sur GitHub` }, `★ ${e.etoiles} k`)), h("p", {}, e.phrase)), bouton);
     };
     const replier = h("button", { class: "lien", onclick: () => {
       epinglesReplies = !epinglesReplies;
       try { localStorage.setItem("epingles", epinglesReplies ? "replies" : ""); } catch { /* stockage refusé */ }
       surEtat();
     } });
-    const groupe = (titre, phrase, sur) => h("div", { class: "groupe" }, h("div", { class: "entete-groupe" }, h("h2", {}, titre), h("p", {}, phrase), sur && replier), h("div", { class: "epingles" }, epingles.filter((e) => e.sur_mesure === sur).map(tuile)));
-    const groupes = [groupe("Les grands de GitHub, avec leur interface sur mesure", "Tes fichiers sont rangés dans l'app, dossier par dossier.", true), groupe("Grands logiciels", "Avec leur propre fenêtre, installés sans rien régler.", false)];
+    const groupe = (titre, phrase, cle) => h("div", { class: "groupe" }, h("div", { class: "entete-groupe" }, h("h2", {}, titre), h("p", {}, phrase), cle === "mesure" && replier), h("div", { class: "epingles" }, epingles.filter((e) => e.groupe === cle).map(tuile)));
+    const groupes = [groupe("Les grands de GitHub, avec leur interface sur mesure", "Tes fichiers sont rangés dans l'app, dossier par dossier.", "mesure"),
+      groupe("Les apps les plus étoilées", "Celles que GitHub préfère.", "etoiles"), groupe("Les plus impressionnantes", "À essayer juste pour voir.", "epatant"),
+      groupe("Autres grands logiciels", "Avec leur propre fenêtre, installés sans rien régler.", "autres")];
     const surEtat = () => {
-      groupes[1].hidden = groupes[0].lastChild.hidden = epinglesReplies;
+      groupes[0].lastChild.hidden = epinglesReplies;
+      groupes.slice(1).forEach((g) => { g.hidden = epinglesReplies; });
       replier.textContent = epinglesReplies ? "Montrer" : "Réduire";
       replier.setAttribute("aria-expanded", String(!epinglesReplies));
     };
@@ -455,7 +458,7 @@ async function voirPage(adresse) {
   if (!/^https?:\/\//i.test(adresse)) return;
   const numero = ++pageVue, retour = ouverte?.detail.nom || "Juice Maker";
   const hote = h("span", { class: "hote" });
-  const montrer = (a) => { try { hote.textContent = new URL(a).hostname.replace(/^www\./, ""); } catch { /* page vide */ } };
+  const montrer = (a) => { try { const { hostname } = new URL(a); hote.textContent = /^(localhost|127\.)/.test(hostname) ? "" : hostname.replace(/^www\./, ""); } catch { /* page vide */ } };
   montrer(adresse);
   document.querySelector(".barre-page")?.remove();
   const fermer = async () => { pageVue++; barrePage.remove(); await api("page/fermer", {}); };
@@ -995,10 +998,12 @@ function vueProgramme(corps) {
         aide.textContent = "Si tu ne la vois pas, regarde dans la barre des tâches.";
       } else if (r.integrable) { corps.querySelectorAll(".note").forEach((n) => n.remove()); montrerCadre(cle, r.url); prevenirManque(detail); }
       else {
-        titre.textContent = "L'app est ouverte dans ton navigateur";
-        aide.textContent = "Ce projet refuse d'être affiché à l'intérieur d'une autre fenêtre.";
-        actions.append(h("button", { class: "bouton jus", onclick: () => window.open(r.url, "_blank") }, "Ouvrir la page"));
-        if (ouverteDehors !== r.url) { ouverteDehors = r.url; window.open(r.url, "_blank"); }
+        // Elle refuse d'être mise dans un cadre : elle a droit à sa propre vue, dans la même fenêtre.
+        const voir = () => (r.url.startsWith("https:") ? window.open(r.url, "_blank") : voirPage(r.url));
+        titre.textContent = "L'app est ouverte";
+        aide.textContent = "Elle tourne toujours. Tu peux revenir sur sa page ou l'arrêter.";
+        actions.append(h("button", { class: "bouton jus", onclick: voir }, "Ouvrir la page"));
+        if (ouverteDehors !== r.url) { ouverteDehors = r.url; voir(); }
       }
     } else if (!enMarche(r.etat)) {
       retirerCadre(cle);

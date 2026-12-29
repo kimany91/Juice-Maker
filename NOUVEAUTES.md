@@ -1,5 +1,11 @@
 # Nouveautés
 
+## 0.0.4
+
+- Les apps les plus étoilées de GitHub sont épinglées : Visual Studio Code, scrcpy (ton téléphone Android sur ton PC), RustDesk, Stirling PDF, Godot…
+- Les plus impressionnantes aussi : le globe God's Eye View, ta ville dans Minecraft avec Arnis, un simulateur de moteur, une IA sans internet avec Jan…
+- Une app qui refuse de s'afficher dans une autre fenêtre s'ouvre maintenant dans Juice Maker au lieu du navigateur.
+
 ## 0.0.3
 
 - Les grands projets GitHub sont épinglés sous la recherche, visibles avant de chercher quoi que ce soit.

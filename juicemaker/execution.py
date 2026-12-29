@@ -71,6 +71,9 @@ def photographier(racine: Path) -> dict[str, tuple[int, int]]:
 
 # Panne reconnue dans la sortie -> (explication, réparation possible)
 PANNES = [
+    (r"Could not find any ADB device", "Je ne vois pas de téléphone. Branche-le en USB, puis active « Débogage USB » dans ses « Options pour les développeurs » "
+     "(elles apparaissent après 7 appuis sur « Numéro de build », dans « À propos du téléphone »).", "relancer"),
+    (r"Device is unauthorized|device unauthorized", "Ton téléphone attend ton accord : déverrouille-le et accepte le débogage USB.", "relancer"),
     (r"name 'BaseApplication' is not defined|No module named '(?:fcntl|pwd|grp|resource|termios|pty)'",
      "Ce projet est fait pour Linux : il utilise une fonction qui n'existe pas dans Windows. Le réinstaller n'y changera rien.", "remplacer"),
     (r'(?i)(?:relation|table) ["`]([\w.]+)["`] does not exist', "La base de données est là, mais il manque la table « {0} ». Le projet la crée peut-être avec une commande à part, "
@@ -151,6 +154,9 @@ class Execution:
 
         composant = app.infos["composants"][entree["composant"]]
         self.dossier = (app.projet / composant["dossier"]).resolve()
+        if entree["genre"] == "bureau" and composant["type"] == "executable":
+            # Comme un double-clic : certains logiciels cherchent leurs fichiers à côté d'eux.
+            self.dossier = Path(entree["commande"][0].replace("{projet}", str(app.projet))).resolve().parent
         habituel = entree.get("port")
         # On garde le port habituel du projet s'il est libre : certains le supposent en dur.
         libre = habituel and not outils.port_ouvert(habituel)

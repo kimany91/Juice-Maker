@@ -31,6 +31,8 @@ def choisir(fichiers: list[dict], systeme: str, arch: str) -> list[dict]:
     """Les fichiers de la release qui conviennent à cet ordinateur, le meilleur d'abord."""
     motifs = {"windows": r"windows|win64|win32|win[-_.]|[-_.]win|msvc|portable|\.exe$|\.msi$", "linux": r"linux", "darwin": r"darwin|macos|osx|apple"}
     notes = []
+    if systeme == "windows" and not any(re.search(motifs[systeme], f["name"].lower()) for f in fichiers):
+        motifs = dict(windows="")  # aucun fichier ne dit son système : on ira voir s'il contient un .exe
     for f in fichiers:
         nom = f["name"].lower()
         if not re.search(r"\.(zip|exe|7z|msi)$" if systeme == "windows" else r"\.(zip|tar\.gz|tgz)$", nom):
@@ -49,7 +51,7 @@ def choisir(fichiers: list[dict], systeme: str, arch: str) -> list[dict]:
         if a_ouvrir and systeme != "windows":
             continue
         note = 10 * bool(re.search(r"x64|x86_64|amd64|win64|arm64|aarch64", nom)) - 15 * est_32
-        note += 4 * nom.endswith(".zip") + 2 * ("msvc" in nom) + 2 * ("portable" in nom) - 3 * ("cuda" in nom) - 12 * a_ouvrir - 8 * bool(re.search(r"cli[-_.\d]", nom))
+        note += 4 * nom.endswith(".zip") + 2 * ("msvc" in nom) + 2 * ("portable" in nom) - 3 * ("cuda" in nom) + 3 * ("nsis" in nom) - 12 * a_ouvrir - 8 * bool(re.search(r"cli[-_.\d]", nom))
         notes.append((note, -len(nom), f))
     return [f for *_, f in sorted(notes, key=lambda n: n[:2], reverse=True)]
 
@@ -128,12 +130,25 @@ def fenetre_graphique(executable: Path) -> bool:
         return False
 
 
-def recuperer(depot: str, projet: Path, decompresser, noter=lambda ligne: None) -> tuple[dict, list[dict]] | None:
+def derniere_version(depot: str, directe: str = "") -> dict:
+    if directe:  # l'auteur publie ailleurs que sur GitHub (Visual Studio Code)
+        v = json.loads(outils.telecharger(directe.format(arch=outils._architecture())))
+        return dict(assets=[dict(name=v["url"].rsplit("/", 1)[1], browser_download_url=v["url"], digest="sha256:" + v["sha256hash"])])
+    try:
+        return json.loads(outils.telecharger(f"https://api.github.com/repos/{depot}/releases/latest"))
+    except ErreurJuice:  # l'auteur n'a que des versions d'essai
+        toutes = json.loads(outils.telecharger(f"https://api.github.com/repos/{depot}/releases?per_page=5"))
+        if not toutes:
+            raise
+        return toutes[0]
+
+
+def recuperer(depot: str, projet: Path, decompresser, noter=lambda ligne: None, directe: str = "", programme: str = "") -> tuple[dict, list[dict]] | None:
     """Télécharge la version prête et renvoie (composant, entrées), ou None s'il n'y en a pas."""
     systeme = "windows" if WINDOWS else "darwin" if sys.platform == "darwin" else "linux"
     try:
-        version = json.loads(outils.telecharger(f"https://api.github.com/repos/{depot}/releases/latest"))
-    except (ErreurJuice, ValueError) as erreur:
+        version = derniere_version(depot, directe)
+    except (ErreurJuice, ValueError, KeyError) as erreur:
         noter(f"Pas de version prête : {erreur}")
         return None
     for fichier in choisir(version.get("assets") or [], systeme, outils._architecture())[:3]:
@@ -155,13 +170,13 @@ def recuperer(depot: str, projet: Path, decompresser, noter=lambda ligne: None) 
             continue
         finally:
             archive.unlink(missing_ok=True)
-        if trouve := entrees(projet, depot.split("/")[1]):
+        if trouve := entrees(projet, depot.split("/")[1], programme):
             return trouve
     outils.supprimer_dossier(projet / DOSSIER)
     return None
 
 
-def entrees(projet: Path, nom: str) -> tuple[dict, list[dict]] | None:
+def entrees(projet: Path, nom: str, programme: str = "") -> tuple[dict, list[dict]] | None:
     trouves = []
     for f in (projet / DOSSIER).rglob("*"):
         profondeur = len(f.relative_to(projet).parts)
@@ -173,7 +188,7 @@ def entrees(projet: Path, nom: str) -> tuple[dict, list[dict]] | None:
     for rang, (*_, f) in enumerate(sorted(trouves)[:4]):
         relatif = f.relative_to(projet).as_posix()
         entree = dict(id=relatif, titre=f.stem, score=60 - rang, composant=0, commande=["{projet}/" + relatif])
-        if WINDOWS and fenetre_graphique(f):
+        if WINDOWS and (fenetre_graphique(f) or f.stem.lower() == programme):  # scrcpy ouvre une fenêtre sans l'annoncer
             entree.update(genre="bureau", cadre="Programme")
         else:
             entree.update(genre="formulaire", cadre="Programme", sonde=dict(mode="aide"),

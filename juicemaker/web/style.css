@@ -74,8 +74,8 @@ a.bouton { color: inherit; text-decoration: none; display: inline-block; }
 #mes-apps { flex: 1; }
 .vide { padding: 48px 40px 0; margin: 0; color: var(--discret); max-width: 70ch; }
 
-#epingles { padding: 26px 40px 0; display: grid; gap: 26px; }
-#titre-apps { font-size: 20px; padding: 34px 40px 0; }
+#epingles { padding: 0 40px 48px; display: grid; gap: 26px; }
+#titre-apps { font-size: 20px; padding: 26px 40px 0; }
 #titre-apps:not([hidden]) ~ .grille { padding-top: 26px; }
 .entete-groupe { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-bottom: 12px; }
 .entete-groupe h2 { font-size: 20px; }
@@ -86,6 +86,7 @@ a.bouton { color: inherit; text-decoration: none; display: inline-block; }
 .epingle div { min-width: 0; }
 .epingle h3 { font-size: 16px; }
 .epingle h3 button { border: 0; background: none; padding: 0; font: inherit; text-align: left; }
+.epingle h3 small { margin-left: 8px; color: var(--discret); font-size: 12px; font-weight: 400; white-space: nowrap; }
 .epingle h3 button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .epingle p { margin: 2px 0 0; color: var(--discret); font-size: 13px; line-height: 1.35; }
 .epingle .bouton { padding: 7px 14px; }

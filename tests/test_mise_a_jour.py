@@ -118,7 +118,12 @@ class TestVraieMiseAJour(unittest.TestCase):
         ancien = subprocess.Popen([str(exe)])
         premiere = self.fenetre()
         with sync_playwright() as pilote:
-            page = next(p for c in pilote.chromium.connect_over_cdp("http://127.0.0.1:9334").contexts for p in c.pages if "127.0.0.1" in p.url)
+            contextes, page = pilote.chromium.connect_over_cdp("http://127.0.0.1:9334").contexts, None
+            limite = time.time() + 30
+            while not page and time.time() < limite:  # la page peut être en train de se charger
+                page = next((p for c in contextes for p in c.pages if "127.0.0.1" in p.url), None)
+                contextes[0].pages[0].wait_for_timeout(300)
+            self.assertTrue(page, "la page de Juice Maker n'est pas apparue")
             page.wait_for_selector("#maj:has-text('9.9.9')", timeout=90000)
             page.click("#maj")
             Path("captures").mkdir(exist_ok=True)

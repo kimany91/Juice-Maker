@@ -159,7 +159,7 @@ class Atelier:
             existante = next((a for a in self.apps.values() if a.infos.get("depot", "").lower() in depots), None)
             if existante and (not epingle or "paquets" not in epingle or existante.infos.get("sur_mesure") or existante.infos["etat"] == "installation"):
                 return existante
-            if epingle:
+            if epingle and not epingle.get("page"):
                 if existante:
                     self.arreter(existante)
                 app = epingles.convertir(existante, epingle) if existante else epingles.creer(epingle)
@@ -169,15 +169,17 @@ class Atelier:
         archive = outils.CACHE / f"import-{secrets.token_hex(6)}.zip"
         try:
             outils.telecharger_fichier(f"https://codeload.github.com/{depot}/zip/HEAD", archive)
-            return self.importer(archive, depot.split("/")[1] + ".zip", depot)
+            return self.importer(archive, depot.split("/")[1] + ".zip", depot, epingle)
         finally:
             archive.unlink(missing_ok=True)
 
-    def importer(self, archive: Path, nom: str, depot: str = "") -> App:
+    def importer(self, archive: Path, nom: str, depot: str = "", epingle: dict | None = None) -> App:
         with self.verrou:
             app = installation.importer(
                 archive, nom, [a.infos["couleur"] for a in self.apps.values()], depot)
             app.infos["francais"] = self.preferences["francais"]
+            if epingle:
+                epingles.habiller(epingle, app)
             self.apps[app.id] = app
         self.installer(app)
         return app
@@ -439,7 +441,7 @@ class Requete(BaseHTTPRequestHandler):
             case ("POST", ["page"]):
                 corps = self._corps()
                 adresse = str(corps.get("adresse", ""))
-                if not atelier.page or not re.match(r"https?://[^\s/]+\.[^\s/]", adresse):
+                if not atelier.page or not re.match(r"https?://(?:[^\s/]+\.[^\s/]|localhost[:/])", adresse):
                     raise ErreurJuice("Cette page ne peut pas s'afficher ici.")
                 return atelier.page.ouvrir(adresse, max(0, min(int(corps.get("haut", 0)), 600)))
             case ("POST", ["page", "reculer" | "fermer" as geste]):

@@ -434,6 +434,10 @@ class TestInstallation(Base):
         self.assertEqual(version_prete.choisir([{"name": "x-darwin.zip"}], "windows", "x64"), [])
         for noms in (["HandBrake-1.9-x86_64-Win_GUI.zip", "HandBrakeCLI-1.9-win-x86_64.zip"], ["ShareX-22-portable-x64.zip", "ShareX-22-setup-x64.exe"]):
             self.assertEqual(version_prete.choisir([{"name": n} for n in reversed(noms)], "windows", "x64")[0]["name"], noms[0])
+        premier = lambda *noms: next((f["name"] for f in version_prete.choisir([{"name": n} for n in noms], "windows", "x64")), None)
+        self.assertEqual(premier("engine-sim-build_0_1_11a.zip"), "engine-sim-build_0_1_11a.zip")  # ne dit pas son système
+        self.assertEqual(premier("a-0.27-windows-x64.exe", "a-0.27-windows-x64.nsis.exe", "a-0.27-macos-x64.zip"), "a-0.27-windows-x64.nsis.exe")
+        self.assertIsNone(premier("outil-linux-x64.zip", "outil-macos.zip"))
 
 
 class TestSonde(Base):
