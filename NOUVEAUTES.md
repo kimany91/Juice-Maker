@@ -1,5 +1,9 @@
 # Nouveautés
 
+## 0.0.2
+
+- WhereMe : Google acceptait rarement la photo (erreur 403). C'est réparé.
+
 ## 0.0.1
 
 - Juice Maker se met à jour tout seul : la nouvelle version s'installe à l'ouverture suivante, ou tout de suite avec le bouton « Mettre à jour ».

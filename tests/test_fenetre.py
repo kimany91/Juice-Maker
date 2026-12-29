@@ -124,11 +124,12 @@ class TestFenetre(unittest.TestCase):
         cadre.locator("#web").click(timeout=20000)
         cadre.locator("#accepter").click()
         limite, vues = time.time() + 40, []
-        while time.time() < limite and not any(".google." in v.split("?")[0] for v in vues):
+        # Arrivée à www.google.com : la photo est acceptée (refusée, on resterait sur lens.google.com avec une erreur 403).
+        while time.time() < limite and not any("//www.google." in v.split("?")[0] for v in vues):
             time.sleep(1)
             vues = [v["url"] for v in json.loads(ouvreur.open("http://127.0.0.1:9333/json").read())]
         self.capture("11-photo")
-        self.assertTrue(any(".google." in v.split("?")[0] for v in vues), vues)
+        self.assertTrue(any("//www.google." in v.split("?")[0] for v in vues), vues)
         page.wait_for_selector(".barre-page:has-text('google')", timeout=20000)
         page.click(".barre-page .retour")
         # Une page d'internet s'affiche dans la fenêtre, et on en revient.

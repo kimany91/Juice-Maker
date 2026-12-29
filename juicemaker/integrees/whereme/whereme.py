@@ -257,6 +257,7 @@ class Requete(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(contenu)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")  # Google refuse une photo qui dit venir de 127.0.0.1
         self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
         self.end_headers()
         self.wfile.write(contenu)
