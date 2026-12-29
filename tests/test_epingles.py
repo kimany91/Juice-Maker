@@ -232,6 +232,9 @@ class Epingles(unittest.TestCase):
         print("\n".join(etat["lignes"][-80:]))
         exe = next(apps.glob(f"*/projet/{glob.escape(programme)}"))
         print("dossier :", exe, sorted(f.name for f in exe.parent.iterdir())[:60])
+        for conf in exe.parent.glob("qt*.conf"):
+            print(conf.name, repr(conf.read_text("utf-8", "replace")))
+        print("qwindows :", [str(f) for f in exe.parent.parent.rglob("*qwindows*")])
         a_voir, vus = [exe], set()
         while a_voir:
             for i in getattr(pefile.PE(a_voir.pop()), "DIRECTORY_ENTRY_IMPORT", []):

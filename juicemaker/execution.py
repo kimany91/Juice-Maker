@@ -179,6 +179,10 @@ class Execution:
         if composant["type"] == "executable" and entree["genre"] == "bureau":  # FreeCAD et d'autres ont leur propre Python, à ne pas dérégler
             for cle in ("PYTHONPATH", "PYTHONUTF8", "PYTHONIOENCODING"):
                 env.pop(cle, None)
+            if any(self.dossier.glob("Qt[56]Core.dll")) and not (self.dossier / "platforms").exists():
+                # FreeCAD range les pièces de Qt ailleurs et ne les retrouve pas toujours.
+                if qt := next(self.dossier.parent.glob("lib/qt*/plugins/platforms"), None) or next(self.dossier.glob("**/plugins/platforms"), None):
+                    env["QT_PLUGIN_PATH"] = str(qt.parent)
         if entree["genre"] != "bureau":
             env["JUICE_PAGE"] = "1"  # greffon : une page ouverte par le programme arrive ici, pas dans le navigateur
         if entree["genre"] == "web":

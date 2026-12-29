@@ -48,7 +48,7 @@ EPINGLES = [
          env=dict(PUPPETEER_SKIP_DOWNLOAD="1")),
     dict(cle="fluid", nom="Fluid Simulation", depot="PavelDoGreat/WebGL-Fluid-Simulation", couleur=6, epatant=True, page=True, phrase="Des fumées de couleur à remuer avec la souris"),
     dict(cle="arnis", nom="Arnis", depot="louis-e/arnis", couleur=4, epatant=True, phrase="Recrée ta ville dans Minecraft"),
-    dict(cle="enginesim", nom="Engine Simulator", depot="ange-yaghi/engine-sim", couleur=0, epatant=True, phrase="Démarre un moteur et écoute-le monter en régime"),
+    dict(cle="recordly", nom="Recordly", depot="webadderallorg/Recordly", couleur=0, epatant=True, phrase="Filme ton écran avec des zooms automatiques"),
     dict(cle="powdertoy", nom="The Powder Toy", depot="The-Powder-Toy/The-Powder-Toy", couleur=1, epatant=True, phrase="Mélange sable, feu et explosifs, et regarde"),
     dict(cle="rapidraw", nom="RapidRAW", depot="CyberTimon/RapidRAW", couleur=7, epatant=True, phrase="Développe tes photos comme un pro"),
     dict(cle="jan", nom="Jan", depot="janhq/jan", couleur=3, epatant=True, phrase="Discute avec une IA sur ton PC, sans internet ni clé"),

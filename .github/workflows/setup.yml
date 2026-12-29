@@ -73,7 +73,7 @@ jobs:
           - sharex,localsend,joplin,drawio,keepassxc,notepadpp,openhuman
           - vscode,scrcpy,rustdesk,voicestudio,godot
           - stirlingpdf,worldmonitor,photocraft,affine,appflowy
-          - godseye,fluid,arnis,enginesim,powdertoy
+          - godseye,fluid,arnis,recordly,powdertoy
           - rapidraw,jan,freecad,gdevelop,bongocat
     env:
       PYTHONUTF8: "1"
