@@ -80,7 +80,7 @@ class TestFenetre(unittest.TestCase):
         self.capture("3-traduite")
         page.click("text=Version originale")
         cadre.locator("h1:has-text('Welcome')").wait_for(timeout=5000)
-        page.click("button:has-text('← Mes apps')")
+        page.click("button:visible:has-text('Mes apps')")
 
         # Un script devient une vraie app : une zone de dépôt, des boutons, un curseur, et aucune commande.
         api("importer?nom=pixel-art-main.zip", zipper("pixel-art"))
@@ -91,7 +91,7 @@ class TestFenetre(unittest.TestCase):
         self.assertEqual(page.locator("input[type=range]").count(), 1)
         self.assertNotRegex(page.inner_text("main#app"), r"--\w|python|\.py\b")
         self.capture("4-outil")
-        page.click("button:has-text('← Mes apps')")
+        page.click("button:visible:has-text('Mes apps')")
 
         # Un site a changé : l'erreur est expliquée et on peut chercher un autre programme.
         api("importer?nom=profil-lecteur-main.zip", zipper("profil-lecteur"))
@@ -106,7 +106,7 @@ class TestFenetre(unittest.TestCase):
         self.assertRegex(page.input_value("#requete"), "(?i)profil")
 
         # WhereMe est là d'office ; elle s'ouvre dans la fenêtre et cherche.
-        page.click("button:has-text('← Mes apps')")
+        page.click("button:visible:has-text('Mes apps')")
         page.wait_for_function("() => [...document.querySelectorAll('.cube')].some(c => /WhereMe/.test(c.textContent) && /JuiceMaker/.test(c.textContent))",
                                timeout=180000)
         page.click(".cube:has-text('WhereMe')")
@@ -158,7 +158,7 @@ class TestFenetre(unittest.TestCase):
         cadre.locator("#source").wait_for(timeout=60000)
         page.wait_for_timeout(1500)
         self.capture("13-yt-dlp")
-        page.click("button:has-text('← Mes apps')")
+        page.click("button:visible:has-text('Mes apps')")
 
         page.fill("#requete", "enlever le fond d'une photo")
         page.click("text=Chercher")
