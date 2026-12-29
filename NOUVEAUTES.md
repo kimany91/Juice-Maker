@@ -1,5 +1,13 @@
 # Nouveautés
 
+## 0.0.3
+
+- Les grands projets GitHub sont épinglés sous la recherche, visibles avant de chercher quoi que ce soit.
+- Sept d'entre eux ont une interface faite sur mesure : yt-dlp, gallery-dl, Whisper, rembg, Demucs, Edge TTS et MarkItDown.
+- Tes fichiers y sont rangés dans de vrais dossiers, que tu nommes comme tu veux. Double-clique pour ouvrir un dossier ou regarder une vidéo.
+- Tu peux glisser un fichier dans un dossier, le renommer, l'ouvrir avec Windows ou le mettre à la corbeille.
+- Supprimer une de ces apps ne supprime pas tes fichiers : ils sont dans le dossier « Juice Maker » de ton compte Windows.
+
 ## 0.0.2
 
 - WhereMe : Google acceptait rarement la photo (erreur 403). C'est réparé.

@@ -209,7 +209,7 @@ def deplacer(chemin: Path, vers: Path) -> Path:
 
 def _deplacer(chemin: Path, cible: Path) -> Path:
     meme = cible.exists() and cible.parent == chemin.parent and cible.name.casefold() == chemin.name.casefold()
-    if cible == chemin:
+    if str(cible) == str(chemin):  # pour Windows, « film » et « FILM » sont le même fichier
         return chemin
     if cible.exists() and not meme:
         raise Erreur(f"« {cible.name} » existe déjà ici.")
@@ -666,14 +666,21 @@ DONNEES.mkdir(parents=True, exist_ok=True)
 FICHES = Fiches()
 
 
+class Serveur(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, *_):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # la page a changé de vidéo : rien d'anormal
+            traceback.print_exc()
+
+
 def main() -> None:
     sys.modules["atelier"] = sys.modules["__main__"]  # les outils importent ce même module
     for reste in ("en-cours", "deposes"):  # coupures précédentes
         shutil.rmtree(DONNEES / reste, ignore_errors=True)
     Requete.outil = importlib.import_module(sys.argv[1])
     Requete.file = File(Requete.outil)
-    serveur = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("PORT", "0"))), Requete)
-    serveur.daemon_threads = True
+    serveur = Serveur(("127.0.0.1", int(os.environ.get("PORT", "0"))), Requete)
     print(f"{Requete.outil.FICHE['nom']} : http://127.0.0.1:{serveur.server_address[1]}/", flush=True)
     serveur.serve_forever()
 

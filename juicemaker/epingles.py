@@ -27,7 +27,7 @@ EPINGLES = [
          paquets=["faster-whisper"]),
     # numba, utilisé par rembg, appelle des fonctions retirées de numpy 2.4.
     dict(cle="rembg", nom="rembg", depot="danielgatis/rembg", couleur=5, phrase="Enlève le fond de tes photos", paquets=["rembg[cpu]", "numpy<2.4"]),
-    dict(cle="demucs", nom="Demucs", depot="adefossez/demucs", autres=["facebookresearch/demucs"], couleur=0, phrase="Sépare la voix et la musique d'une chanson", paquets=["demucs>=4.1"]),
+    dict(cle="demucs", nom="Demucs", depot="adefossez/demucs", autres=["facebookresearch/demucs"], couleur=0, phrase="Sépare la voix et la musique d'une chanson", paquets=["demucs>=4.1", "numpy"]),
     dict(cle="edgetts", nom="Edge TTS", depot="rany2/edge-tts", couleur=7, phrase="Lit ton texte avec une voix naturelle", paquets=["edge-tts"]),
     dict(cle="markitdown", nom="MarkItDown", depot="microsoft/markitdown", couleur=2, phrase="Sort le texte d'un PDF, d'un Word, d'un Excel…",
          paquets=["markitdown[pdf,docx,pptx,xlsx,xls,outlook]"]),

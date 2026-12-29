@@ -41,12 +41,14 @@ class Epingles(unittest.TestCase):
         cls.adresse, cls.jeton = json.loads(cls.processus.stdout.readline())["adresse"].split("/#")
         cls.api("apps/whereme/supprimer", {})
         cls.ids = {e["cle"]: cls.api("installer", dict(depot=e["depot"]))["id"] for e in EPINGLES if e["cle"] in VOULUES}
-        limite = time.time() + 900
+        limite = time.time() + 420
         while time.time() < limite and any(a["etat"] == "installation" for a in cls.api("apps")["apps"]):
             time.sleep(1)
         # De quoi travailler : un film d'essai, servi comme le ferait un site.
         cls.matiere = cls.dossier / "matiere"
         cls.matiere.mkdir()
+        if not any("paquets" in e for e in EPINGLES if e["cle"] in VOULUES):
+            return
         ffmpeg = next((f for f in cls.dossier.glob("apps/*/env/*/ffmpeg*") if f.stat().st_size > 1e6), "ffmpeg")
         subprocess.run([ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=6", "-f", "lavfi", "-i", "sine=440:d=6", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", str(cls.matiere / "film.mp4")], check=True)
@@ -67,7 +69,8 @@ class Epingles(unittest.TestCase):
         cls.api("quitter", {})
         cls.processus.wait(timeout=30)
         cls.processus.stdout.close()
-        cls.site.shutdown()
+        if hasattr(cls, "site"):
+            cls.site.shutdown()
 
     @classmethod
     def api(cls, chemin, corps=None):

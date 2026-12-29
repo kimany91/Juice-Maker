@@ -311,11 +311,11 @@ function tuile(x) {
   let image, dessous;
   if (x.estDossier) {
     const vues = x.apercus.filter((a) => a.genre !== "audio" || x.apercus.length === 1);
-    image = h("div", { className: "image" }, h("span", { className: "pochette" }), vues.length > 0 && !x.pistes && h("div", { className: "collage" + (vues.length < 3 ? " seul" : "") }, vues.slice(0, vues.length < 3 ? 1 : 4).map((a) => h("img", { src: mini(a.chemin, a.v), alt: "", loading: "lazy", draggable: false, onerror: (e) => e.target.remove() }))));
+    image = h("div", { className: "image" }, h("span", { className: "pochette" }), vues.length > 0 && !x.pistes && h("div", { className: "collage" + (vues.length < 3 ? " seul" : "") }, vues.slice(0, vues.length < 3 ? 1 : 4).map((a) => h("img", { src: mini(a.chemin, a.v), alt: "", loading: "lazy", onerror: (e) => e.target.remove() }))));
     dessous = x.pistes ? `${x.nombre} pistes à mixer` : x.nombre ? `${x.nombre} élément${x.nombre > 1 ? "s" : ""}` : "Vide";
   } else {
     const media = ["video", "image", "audio"].includes(x.genre), duree = h("span", { className: "duree", hidden: true });
-    image = h("div", { className: "image" + (F.contenu === "photos" && x.extension === "PNG" ? " damier" : "") }, dessin(x.genre), media && h("img", { src: mini(x.chemin, Math.round(x.date)), alt: "", loading: "lazy", draggable: false, onerror: (e) => e.target.remove() }), duree, x.sous_titres.length > 0 && h("span", { className: "st" }, x.genre === "audio" ? "Texte" : "Sous-titres"));
+    image = h("div", { className: "image" + (F.contenu === "photos" && x.extension === "PNG" ? " damier" : "") }, dessin(x.genre), media && h("img", { src: mini(x.chemin, Math.round(x.date)), alt: "", loading: "lazy", onerror: (e) => e.target.remove() }), duree, x.sous_titres.length > 0 && h("span", { className: "st" }, x.genre === "audio" ? "Texte" : "Sous-titres"));
     if (x.genre === "video" || x.genre === "audio") mesurer(x, (t) => { duree.textContent = t; duree.hidden = false; });
     dessous = [x.auteur, x.extension, poids(x.taille)].filter(Boolean).join(", ");
   }
